@@ -96,7 +96,7 @@ ncmp 可以帮你自动完成网易云音乐「音乐合伙人」的每日评分
 
 ### 桌面端（Windows）
 
-1. 下载 `ncmp.desktop.zip`（Release 页也提供带版本号的 `ncmp.desktop-1.2.7.zip`；下载缓存导致拿到旧包时优先用它）
+1. 下载 `ncmp.desktop.zip`
 2. 解压到任意文件夹（**不要只拿出 exe**，`_internal` 文件夹要一起保留）
 3. 双击 `ncmp desktop.exe`
 
@@ -222,8 +222,7 @@ Cookie 大约 2 周过期。程序会在后台定时检查，失效时会通知�
 ### 升级后启动报 SyntaxError（invalid decimal literal）？
 
 先确认拿到的是新版包：新版桌面端 zip 约 84 MB，`_internal` 里只有 `python312.dll`；
-旧包约 72 MB，带 `python311.dll`。如果是旧包，改用 Release 页里带版本号的文件
-（如 `ncmp.desktop-1.2.7.zip`）重新下载。
+旧包约 72 MB，带 `python311.dll`。如果是旧包，删掉重新下载 `ncmp.desktop.zip`。
 
 如果确认是新包还是报错：退出程序（含托盘），删除整个 `ncmp desktop` 文件夹，
 再重新解压。配置在用户目录，不会丢。
