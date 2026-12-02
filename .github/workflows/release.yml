@@ -22,7 +22,9 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          # pyncm（master）用了 Python 3.12 的 f-string 语法；3.11 打包出来的
+          # exe 会在启动时解析 cloud.py 报 invalid decimal literal。
+          python-version: "3.12"
 
       - name: 安装依赖
         run: |
@@ -107,9 +109,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release/*
-          generate_release_notes: true
-          body: |
-            对应 tag：${{ github.ref_name }}
-
-            桌面端：解压 zip 后运行 ncmp desktop.exe（配置与旧版兼容，不会覆盖 setting.json）。
-            手机端：debug APK，安装前需允许「安装未知来源应用」。
+          generate_release_notes: false
+          # 用仓库里已有的发版说明，避免自动生成的通用文案覆盖它
+          body_path: release-notes/${{ github.ref_name }}.md
