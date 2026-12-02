@@ -48,6 +48,8 @@ class ExtraTask:
         #: 其中包括基础任务那 5 首——它们由基础阶段负责，不能再计入额外的 15 首额度。
         self.base_ids = set()
         self.base_names = set()
+        #: 基础任务总数，2/4 混合策略用它把额外曲目的序号接在基础之后
+        self.base_total = 0
     #: 额外评分最多跑几轮：首轮 + 一次补跑。
     #: 单首失败只跳过不重试，跑完不重新核对就会"15 条只评了 12 首"却报成功。
     _MAX_PASSES = 2
@@ -74,6 +76,7 @@ class ExtraTask:
                 names.add(name)
         self.base_ids = ids
         self.base_names = names
+        self.base_total = len(works or [])
 
     def _is_base_work(self, task) -> bool:
         try:
@@ -222,6 +225,8 @@ class ExtraTask:
                             task, task_id,
                             done_offset=success_count,
                             total=target,
+                            score_index=(getattr(self, "base_total", 0)
+                                         + extra_before + success_count),
                         )
                         if not rated:
                             # 服务端返回「资源状态异常」这类跳过：不能算成功，
@@ -344,7 +349,8 @@ class ExtraTask:
             self.logger.error(f"获取额外任务列表失败: {str(e)}")
             raise
     def _process_single_task(self, task: Dict, task_id: str,
-                             done_offset: int = 0, total: Optional[int] = None) -> bool:
+                             done_offset: int = 0, total: Optional[int] = None,
+                             score_index: int = 0) -> bool:
         """处理单个额外评分任务。返回服务端是否真的记下了这次评分。"""
         work = task['work']
         try:
@@ -361,13 +367,13 @@ class ExtraTask:
 
             # 本任务已确认收下的，连听歌上报都不用再发
             if signer.already_rated(work) is not None:
-                return signer.sign(work, is_extra=True)
+                return signer.sign(work, is_extra=True, score_index=score_index)
 
             # 1. 上报听歌记录
             self._report_listen(work)
 
             # 2. 评分
-            return signer.sign(work, is_extra=True)
+            return signer.sign(work, is_extra=True, score_index=score_index)
         except NoMoreWorksError:
             # 当天额度用完：正常的完成信号，不按「处理失败」打 ERROR
             raise

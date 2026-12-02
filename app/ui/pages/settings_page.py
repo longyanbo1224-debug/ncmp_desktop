@@ -173,7 +173,7 @@ FIELD_HINTS: Dict[str, Dict[str, str]] = {
         "tooltip": "每次评分之间等待的最大秒数（默认 20），实际等待在 min~max 间随机。",
     },
     "score": {
-        "tooltip": "评分策略：1=1-2 分，2=2-3 分，3=3-4 分（默认），4=固定 4 分。",
+        "tooltip": "评分策略：1=1-2 分，2=2-3 分，3=3-4 分（默认），4=固定 4 分，5=2/4 分按当天第几首交替。",
     },
     "full_extra_tasks": {
         "tooltip": "勾选后完成所有额外任务，而非只完成固定加分的 7 个。",
@@ -533,6 +533,7 @@ class SettingsPage(QWidget):
         score.addItem("2-3 (策略 2)", 2)
         score.addItem("3-4 (策略 3，默认)", 3)
         score.addItem("固定 4 (策略 4)", 4)
+        score.addItem("2/4 交替 (策略 5)", 5)
         score.setCurrentIndex(2)  # 默认策略 3
         self._apply_hint(score, "score")
         form.addRow("score", score)

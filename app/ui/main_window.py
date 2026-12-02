@@ -28,7 +28,8 @@ from app.cookie_store import CookieStore
 from app.notify.desktop_notify import DesktopNotify
 from app.ui import dialogs, theme
 from app.ui.icons import create_app_icon, nav_icon
-from app.update_check import UpdateChecker
+from app.update_check import UpdateChecker, open_releases_page
+from app.version import __version__
 from app.ui.pages.about_page import AboutPage
 from app.ui.pages.dashboard_page import DashboardPage
 from app.ui.pages.login_page import LoginPage
@@ -593,10 +594,11 @@ class MainWindow(QMainWindow):
     # 更新检查
     # ------------------------------------------------------------------
     def _on_update_checked(self, has_update: bool, version: str, url: str) -> None:
-        """后台查到新版本：托盘提示 + 关于页留一条常驻入口。
+        """后台查到新版本：托盘提示 + 关于页入口，窗口可见时再弹一次窗。
 
         只提示、不下载、不替换——这个 exe 没有代码签名，
         自动替换等于开了一条"可执行文件可被中间人替换"的通道。
+        同一版本只弹一次：提示过的版本记在 AppConfig 里。
         """
         if not has_update:
             return
@@ -604,6 +606,29 @@ class MainWindow(QMainWindow):
             "ncmp desktop", f"发现新版本 {version}，在「关于」页可打开下载页")
         try:
             self._about.set_update_available(version, url)
+        except Exception:
+            pass
+        if not self.isVisible():
+            return
+        try:
+            if str(AppConfig().get("last_update_prompt", "") or "") == str(version):
+                return
+        except Exception:
+            pass
+        box = QMessageBox(self)
+        box.setWindowTitle("发现新版本")
+        box.setText(f"ncmp desktop 有新版本 {version}")
+        box.setInformativeText(
+            f"当前版本 v{__version__}。更新需要手动下载替换，不会自动修改本机文件。")
+        download = box.addButton("打开下载页", QMessageBox.AcceptRole)
+        box.addButton("以后再说", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is download:
+            open_releases_page(url)
+        try:
+            cfg = AppConfig()
+            cfg.set("last_update_prompt", str(version))
+            cfg.save()
         except Exception:
             pass
 

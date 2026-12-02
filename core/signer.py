@@ -111,13 +111,15 @@ class Signer:
         rs = int(codecs.encode(text.encode('utf-8'), 'hex_codec'), 16)
         rs = pow(rs, int(self.pub_key, 16), int(self.modulus, 16))
         return format(rs, 'x').zfill(256)
-    def _get_score_and_tag(self, work: dict) -> Tuple[str, str]:
+    def _get_score_and_tag(self, work: dict,
+                           index: int = 0) -> Tuple[str, str]:
         """根据作品信息获取评分和标签。
 
         判定规则搬到 ``core.scoring`` 了（纯函数，才能被"策略试算"和测试复用）；
         这里只做接线，行为与旧版完全一致。
         """
-        score = scoring.score_for(work, self.config.get("score", scoring.DEFAULT_STRATEGY))
+        score = scoring.score_for(
+            work, self.config.get("score", scoring.DEFAULT_STRATEGY), index)
         return score, scoring.tag_for(score)
     def already_rated(self, work: dict) -> Optional[str]:
         """本任务里这首是否已经被服务端确认收下；是则返回当时的分数。
@@ -148,9 +150,11 @@ class Signer:
             except Exception as cb_err:
                 self.logger.debug(f"on_progress 回调异常: {cb_err}")
 
-    def sign(self, work: dict, is_extra: bool = False, _retry: int = 0) -> bool:
+    def sign(self, work: dict, is_extra: bool = False, _retry: int = 0,
+             score_index: int = 0) -> bool:
         """为作品评分。``_retry`` 是内部重试计数，调用方不用传。
 
+        ``score_index`` 是这首在今日 20 首里的位置，2/4 混合策略按它交替。
         :returns: 服务端确实记下了这次评分才返回 True；
             「资源状态异常」这类跳过返回 False——调用方**不能**把它算成成功，
             否则本地计数会比网易云上实际看到的评分多一首。
@@ -171,7 +175,7 @@ class Signer:
             self.logger.info(f"等待 {delay:.1f} 秒后继续...")
             self._sleep(delay)
             csrf = str(self.session.cookies["__csrf"])
-            score, tag = self._get_score_and_tag(work)
+            score, tag = self._get_score_and_tag(work, score_index)
             # 批注：随评分一起提交（note_enabled 关闭时为空串，行为与旧版一致）
             comment = self.notes.generate(work, score)
 
@@ -233,7 +237,7 @@ class Signer:
                         f"遇到频率限制，等待 {retry_delay:.1f} 秒后重试"
                         f"（第 {_retry + 1} 次）...")
                     self._sleep(retry_delay)
-                    return self.sign(work, is_extra, _retry + 1)
+                    return self.sign(work, is_extra, _retry + 1, score_index)
                 elif response["code"] == 405 and "资源状态异常" in error_msg:
                     self.logger.warning(f'歌曲「{work["name"]}」资源状态异常，跳过（不计入成功）')
                     return False
@@ -258,7 +262,8 @@ class Signer:
             # 既污染账号，也是最容易触发风控的形态（这条来自 ncmm 的做法）。
             if self._confirm_rated(work, is_extra):
                 score = scoring.score_for(
-                    work, self.config.get("score", scoring.DEFAULT_STRATEGY))
+                    work, self.config.get("score", scoring.DEFAULT_STRATEGY),
+                    score_index)
                 self.logger.warning(
                     f'歌曲「{work["name"]}」提交结果不明，但服务端已记录这次评分，按成功处理')
                 self._mark_rated(work, score)

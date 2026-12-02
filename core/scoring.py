@@ -2,13 +2,14 @@
 
 抽成纯函数的原因有两个：
 
-1. **可以预览。** 今天拉回来的歌单在不提交、不联网的前提下就能算出四种策略
+1. **可以预览。** 今天拉回来的歌单在不提交、不联网的前提下就能算出每种策略
    各会给出什么结果（见 :func:`compare`），用户选策略时看到的是后果而不是标签。
 2. **可以测试。** 判定规则是这套程序里唯一会影响"账号上留下什么"的逻辑，
    它不该藏在一个带网络请求的类里。
 
-判定规则本身沿用旧版：歌名 + 歌手名里有没有拉丁字母。它是个粗糙的启发式，
-但改它会改变所有老用户的历史结果，所以这次只做搬家，不改规则。
+前四种策略沿用旧版：歌名 + 歌手名里有没有拉丁字母。它是个粗糙的启发式，
+但改它会改变所有老用户的历史结果，所以只做搬家，不改规则。第五种（2/4 混合）
+是新增的，按当天第几首严格交替。
 """
 import re
 from typing import Dict, Iterable, List
@@ -19,6 +20,7 @@ STRATEGIES: Dict[int, str] = {
     2: "2-3 分",
     3: "3-4 分（默认）",
     4: "固定 4 分",
+    5: "2/4 分交替",
 }
 
 #: 默认策略（3-4 分）
@@ -59,8 +61,13 @@ def has_latin(work: dict) -> bool:
     return bool(_NAME_PATTERN.match(text))
 
 
-def score_for(work: dict, strategy: int = DEFAULT_STRATEGY) -> str:
-    """按策略得出这首歌应得的分数（字符串，接口要的就是字符串）。"""
+def score_for(work: dict, strategy: int = DEFAULT_STRATEGY,
+              index: int = 0) -> str:
+    """按策略得出这首歌应得的分数（字符串，接口要的就是字符串）。
+
+    ``index`` 是这首歌在今日 20 首里的位置（从 0 起），只有 2/4 混合策略用它：
+    偶数位 2 分、奇数位 4 分，基础 5 首 + 额外 15 首正好各 10 首。
+    """
     try:
         strategy = int(strategy)
     except (TypeError, ValueError):
@@ -72,6 +79,8 @@ def score_for(work: dict, strategy: int = DEFAULT_STRATEGY) -> str:
         return "3" if latin else "2"
     if strategy == 3:
         return "4" if latin else "3"
+    if strategy == 5:
+        return "2" if int(index) % 2 == 0 else "4"
     return "4"
 
 
@@ -83,8 +92,8 @@ def tag_for(score: str) -> str:
 def preview(works: Iterable[dict], strategy: int = DEFAULT_STRATEGY) -> List[dict]:
     """逐首算出分数，供界面预览。"""
     rows = []
-    for work in works:
-        score = score_for(work, strategy)
+    for index, work in enumerate(works):
+        score = score_for(work, strategy, index)
         rows.append({
             "name": str(work.get("name") or ""),
             "artist": str(work.get("authorName") or ""),
@@ -94,16 +103,16 @@ def preview(works: Iterable[dict], strategy: int = DEFAULT_STRATEGY) -> List[dic
 
 
 def compare(works: Iterable[dict]) -> Dict[int, Dict[str, int]]:
-    """四种策略各会给出什么结果：``{策略: {"1": n, "2": n, ...}}``。
+    """每种策略各会给出什么结果：``{策略: {"1": n, "2": n, ...}}``。
 
-    这是"配置项变成看得见的选择"的核心：同一份今日歌单，四个答案。
+    这是"配置项变成看得见的选择"的核心：同一份今日歌单，每档一个答案。
     """
     works = list(works)
     result: Dict[int, Dict[str, int]] = {}
     for strategy in STRATEGIES:
         counts: Dict[str, int] = {}
-        for work in works:
-            score = score_for(work, strategy)
+        for index, work in enumerate(works):
+            score = score_for(work, strategy, index)
             counts[score] = counts.get(score, 0) + 1
         result[strategy] = counts
     return result

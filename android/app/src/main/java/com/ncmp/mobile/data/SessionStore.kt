@@ -128,6 +128,16 @@ class SessionStore(context: Context) {
         get() = prefs.getInt(KEY_SCHEDULE_MINUTE, 0)
         set(value) = prefs.edit().putInt(KEY_SCHEDULE_MINUTE, value).apply()
 
+    /** 上次弹过更新提醒的版本号：同一版本只提醒一次。 */
+    var lastUpdatePrompt: String
+        get() = prefs.getString(KEY_UPDATE_PROMPT, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UPDATE_PROMPT, value).apply()
+
+    /** 上次检查更新的时间（毫秒）；0 表示还没查过。24 小时内不重复请求。 */
+    var lastUpdateCheck: Long
+        get() = prefs.getLong(KEY_UPDATE_CHECK_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_UPDATE_CHECK_AT, value).apply()
+
     fun clear() {
         prefs.edit().clear().apply()
     }
@@ -162,5 +172,7 @@ class SessionStore(context: Context) {
         private const val KEY_SCHEDULE_ENABLED = "schedule_enabled"
         private const val KEY_SCHEDULE_HOUR = "schedule_hour"
         private const val KEY_SCHEDULE_MINUTE = "schedule_minute"
+        private const val KEY_UPDATE_PROMPT = "update_prompt_version"
+        private const val KEY_UPDATE_CHECK_AT = "update_check_at"
     }
 }

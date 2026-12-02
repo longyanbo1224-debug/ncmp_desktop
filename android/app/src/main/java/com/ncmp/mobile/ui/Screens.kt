@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -127,6 +130,24 @@ import java.util.Locale
 
 @Composable
 fun NCMPApp(vm: AppViewModel) {
+    val update = vm.updateInfo
+    if (update != null) {
+        val context = LocalContext.current
+        AlertDialog(
+            onDismissRequest = vm::dismissUpdate,
+            title = { Text("发现新版本 ${update.version}") },
+            text = { Text("更新需要手动下载安装，不会自动修改本机应用。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    openUrl(context, update.url)
+                    vm.dismissUpdate()
+                }) { Text("打开下载页") }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::dismissUpdate) { Text("以后再说") }
+            },
+        )
+    }
     NCMPTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             if (vm.loggedIn) MainScreen(vm) else LoginScreen(vm)
@@ -790,6 +811,7 @@ private fun TrackRow(index: Int, item: TrackItem) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConfigSection(vm: AppViewModel) {
     var expanded by remember { mutableStateOf(false) }
@@ -806,8 +828,12 @@ private fun ConfigSection(vm: AppViewModel) {
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                 Text("评分策略", fontSize = 12.sp, color = NCMP.Muted)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val options = listOf(1 to "1-2分", 2 to "2-3分", 3 to "3-4分", 4 to "固定4分")
+                // 5 个选项一行放不下，FlowRow 自动换行，避免最后一个被挤成一条
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val options = listOf(1 to "1-2分", 2 to "2-3分", 3 to "3-4分", 4 to "固定4分", 5 to "2/4交替")
                     options.forEach { (value, label) ->
                         FilterChip(
                             selected = vm.scoreStrategy == value,

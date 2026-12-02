@@ -83,7 +83,7 @@ data class DailyTasks(
 }
 
 data class TaskConfig(
-    val scoreStrategy: Int = 3,          // 1=1-2分 2=2-3分 3=3-4分 4=固定4分
+    val scoreStrategy: Int = 3,          // 1=1-2分 2=2-3分 3=3-4分 4=固定4分 5=2/4交替
     val waitMinSeconds: Double = 15.0,
     val waitMaxSeconds: Double = 20.0,
     val fullExtraTasks: Boolean = true,

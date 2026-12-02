@@ -17,12 +17,20 @@ class TestScoreInvariants(unittest.TestCase):
         artists = ("某乐队", "Band", "", "乐队 X")
         works = [{"name": n, "authorName": a}
                  for n, a in itertools.product(names, artists)]
-        ranges = {1: (1, 2), 2: (2, 3), 3: (3, 4), 4: (4, 4)}
+        ranges = {1: (1, 2), 2: (2, 3), 3: (3, 4), 4: (4, 4), 5: (2, 4)}
         for strategy, (low, high) in ranges.items():
             for work in works:
                 score = int(scoring.score_for(work, strategy))
                 self.assertGreaterEqual(score, low, f"策略{strategy} {work}")
                 self.assertLessEqual(score, high, f"策略{strategy} {work}")
+
+    def test_mixed_strategy_alternates_by_index(self):
+        """2/4 混合：按今日序号严格交替，20 首正好各 10 首。"""
+        work = {"name": "任意一首", "authorName": "某乐队"}
+        scores = [scoring.score_for(work, 5, index) for index in range(20)]
+        self.assertEqual(scores.count("2"), 10)
+        self.assertEqual(scores.count("4"), 10)
+        self.assertEqual(scores[:4], ["2", "4", "2", "4"])
 
     def test_bad_strategy_falls_back_to_default(self):
         work = {"name": "夜航西飞", "authorName": "某乐队"}

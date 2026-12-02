@@ -70,6 +70,7 @@ app/src/main/java/com/ncmp/mobile/
   「合伙人」可手动刷新积分与称号
 - 「关于」页：版本、项目主页 / 更新与下载（直达国内镜像的 Releases 取链页）、
   致谢（ACAne0320/ncmp · 3899/ncmm）、免责声明
+- 启动时查一次 GitHub Releases：发现新版本弹窗提示，可打开下载页；同一版本只提醒一次，不自动下载或安装
 - 曲目明细里，服务端标为已评过的歌会自动补进本机记录（电脑端评过的歌也能看到）
 - 配色跟随系统深浅色（与桌面端同一套语义）
 - Cookie 存 Android Keystore 加密的 SharedPreferences

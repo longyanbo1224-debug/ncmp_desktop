@@ -169,6 +169,7 @@ class TaskRunner(
                     baseIds,
                     baseNames,
                     localExtraDone,
+                    baseCount = daily.count,
                 )
                 if (quotaExhausted) {
                     // 记住「今天这个任务额度已用完」，下次本地直接跳过
@@ -328,7 +329,7 @@ class TaskRunner(
         for (work in pending) {
             checkCancel()
             try {
-                sign(work, taskId, isExtra = false) { w, score ->
+                sign(work, taskId, isExtra = false, scoreIndex = baseBefore + done) { w, score ->
                     done++
                     baseDone = baseBefore + done
                     onProgress(done, total, w.name, score)
@@ -341,7 +342,13 @@ class TaskRunner(
         }
     }
 
-    private suspend fun sign(work: Work, taskId: Any, isExtra: Boolean, onScored: (Work, String) -> Unit): Boolean {
+    private suspend fun sign(
+        work: Work,
+        taskId: Any,
+        isExtra: Boolean,
+        scoreIndex: Int,
+        onScored: (Work, String) -> Unit,
+    ): Boolean {
         checkCancel()
         // 本任务已由服务端确认收下：不再发评分请求，按已评推进
         val cached = ledger?.score(api.userId, taskId, work.id)
@@ -357,7 +364,7 @@ class TaskRunner(
         log("等待 %.1f 秒后继续...".format(delaySec))
         sleepCancellable(delaySec)
 
-        val score = scoreFor(work)
+        val score = scoreFor(work, scoreIndex)
         val tag = "$score-A-1"
         // 批注随评分一次提交；noteEnabled 关闭时为空串（等同于旧版行为）
         val comment = Notes.generate(
@@ -438,12 +445,14 @@ class TaskRunner(
         }
     }
 
-    private fun scoreFor(work: Work): String {
+    private fun scoreFor(work: Work, index: Int): String {
         val hasEnglish = Regex("[a-zA-Z]").containsMatchIn(work.name + work.authorName)
         return when (config.scoreStrategy) {
             1 -> if (hasEnglish) "2" else "1"
             2 -> if (hasEnglish) "3" else "2"
             3 -> if (hasEnglish) "4" else "3"
+            // 2/4 混合：按今日第几首严格交替，基础 5 + 额外 15 正好各 10 首
+            5 -> if (index % 2 == 0) "2" else "4"
             else -> "4"
         }
     }
@@ -454,6 +463,7 @@ class TaskRunner(
         baseIds: Set<String> = emptySet(),
         baseNames: Set<String> = emptySet(),
         localExtraDone: Int = 0,
+        baseCount: Int = 0,
     ) {
         val fetched = preloaded ?: api.getExtraTasks().let { (items, _) ->
             val kept = filterExtraItems(items, baseIds, baseNames)
@@ -557,7 +567,10 @@ class TaskRunner(
                             continue
                         }
                     }
-                    val rated = sign(work, taskId, isExtra = true) { w, score ->
+                    val rated = sign(
+                        work, taskId, isExtra = true,
+                        scoreIndex = baseCount + extraBefore + success,
+                    ) { w, score ->
                         success++
                         extraDone = extraBefore + success
                         onProgress(success, target, w.name, score)

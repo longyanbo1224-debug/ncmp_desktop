@@ -64,6 +64,8 @@ class DailyTask(BaseTask):
         )
         self._emit_progress(0, total)
 
+        #: 2/4 混合策略按今日第几首交替：已评过的占位跳过，成功一首才前进一位。
+        score_index = sum(1 for task in works if rated(task))
         for task in works:
             work = task["work"]
             if rated(task):
@@ -71,7 +73,8 @@ class DailyTask(BaseTask):
                 self.logger.info(f'{work["name"]}「{work["authorName"]}」已有评分：{score_text}分')
             else:
                 try:
-                    signer.sign(work)
+                    if signer.sign(work, score_index=score_index):
+                        score_index += 1
                 except Exception as e:
                     # 今天没有更多可评的歌了：这是完成信号，不是异常
                     if "没有更多" in str(e):

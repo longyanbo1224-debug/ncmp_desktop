@@ -64,7 +64,7 @@ class DailyQuotaTest(unittest.TestCase):
         class _FakeSigner:
             def __init__(self, *args, **kwargs): pass
 
-            def sign(self, work):
+            def sign(self, work, **_):
                 calls.append(work["name"])
                 if work["name"] == "b":
                     raise RuntimeError("评分过程出错: 评分失败: 没有更多可评定歌曲")

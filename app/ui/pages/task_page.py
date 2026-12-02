@@ -165,7 +165,7 @@ class TaskPage(QWidget):
         self._detail_btn.clicked.connect(self.toggle_detail)
         actions.addWidget(self._detail_btn)
 
-        # 策略预演（D1）：不联网提交，先用今天的真实歌单算出四种策略的结果
+        # 策略预演（D1）：不联网提交，先用今天的真实歌单算出每种策略的结果
         self._preview_btn = QPushButton("预演今日策略")
         self._preview_btn.setObjectName("textButton")
         self._preview_btn.clicked.connect(self.preview_strategies)
@@ -455,7 +455,7 @@ class TaskPage(QWidget):
     # D1：策略预演
     # ------------------------------------------------------------------
     def preview_strategies(self) -> None:
-        """用今天真实的待评歌单，算出四种策略各会给出什么（不提交、不改配置）。"""
+        """用今天真实的待评歌单，算出每种策略各会给出什么（不提交、不改配置）。"""
         try:
             music_u, csrf, _ = CookieStore().load()
         except Exception:
@@ -497,7 +497,7 @@ class TaskPage(QWidget):
         except Exception:
             current = scoring.DEFAULT_STRATEGY
 
-        lines = [f"今天待评 {len(works)} 首。四种策略分别会给出：", ""] if not all_done else [
+        lines = [f"今天待评 {len(works)} 首。每种策略分别会给出：", ""] if not all_done else [
             f"今天这 {len(works)} 首已经评完了。若换策略，同样这 {len(works)} 首会是：", ""]
         for strategy, counts in scoring.compare(works).items():
             label = scoring.STRATEGIES.get(strategy, str(strategy))

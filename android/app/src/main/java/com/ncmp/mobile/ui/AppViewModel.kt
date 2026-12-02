@@ -19,6 +19,8 @@ import com.ncmp.mobile.data.SessionStore
 import com.ncmp.mobile.data.TaskBus
 import com.ncmp.mobile.data.TaskHistoryStore
 import com.ncmp.mobile.data.TrackItem
+import com.ncmp.mobile.data.UpdateChecker
+import com.ncmp.mobile.data.UpdateInfo
 import kotlinx.coroutines.launch
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -101,13 +103,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var points by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
+    /** 查到的新版本；非空时界面弹一次提醒。 */
+    var updateInfo by mutableStateOf<UpdateInfo?>(null)
+        private set
+
     init {
         loadSession()
         observeTaskBus()
         refreshHistory()
+        checkUpdate()
         // 启动时恢复定时闹钟（被系统清理/强杀后重新安排）
         if (store.scheduleEnabled) {
             AlarmScheduler.schedule(app, store.scheduleHour, store.scheduleMinute)
+        }
+    }
+
+    /** 启动时查一次新版；同一版本提示过一次就不再弹。失败静默。 */
+    fun checkUpdate() {
+        val now = System.currentTimeMillis()
+        if (now - store.lastUpdateCheck < 24 * 60 * 60 * 1000L) return
+        store.lastUpdateCheck = now
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val current = try {
+                app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            if (current.isBlank()) return@launch
+            val info = UpdateChecker.check(current) ?: return@launch
+            if (info.version != store.lastUpdatePrompt) updateInfo = info
+        }
+    }
+
+    fun dismissUpdate() {
+        updateInfo?.let {
+            store.lastUpdatePrompt = it.version
+            updateInfo = null
         }
     }
 

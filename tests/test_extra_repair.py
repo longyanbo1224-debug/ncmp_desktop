@@ -57,7 +57,8 @@ class _FakeExtra(ExtraTask):
         return ([{"work": {"name": f"w{i}", "id": i}} for i in ids],
                 completed)
 
-    def _process_single_task(self, task, task_id, done_offset=0, total=None) -> bool:
+    def _process_single_task(self, task, task_id, done_offset=0, total=None,
+                             score_index=0) -> bool:
         self.attempts += 1
         self.attempted_ids.append(str(task["work"].get("id")))
         if self.no_more:

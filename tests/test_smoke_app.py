@@ -160,17 +160,19 @@ class TestTrackLog(unittest.TestCase):
 
 
 class TestScoringPreview(unittest.TestCase):
-    """D1 的判定：四种策略必须给出可区分的结果。"""
+    """D1 的判定：每种策略都必须给出可区分的结果。"""
 
     def test_compare_covers_all_strategies(self):
         from core import scoring
         works = [{"name": "Song A", "authorName": "X"},
                  {"name": "夜航西飞", "authorName": "某乐队"}]
         result = scoring.compare(works)
-        self.assertEqual(set(result), {1, 2, 3, 4})
+        self.assertEqual(set(result), {1, 2, 3, 4, 5})
         # 含拉丁字母的那首在 3-4 档拿 4 分，纯中文那首拿 3 分
         self.assertEqual(result[3], {"4": 1, "3": 1})
         self.assertEqual(result[4], {"4": 2})
+        # 2/4 混合按预演顺序交替
+        self.assertEqual(result[5], {"2": 1, "4": 1})
 
     def test_describe_is_human_readable(self):
         from core import scoring
