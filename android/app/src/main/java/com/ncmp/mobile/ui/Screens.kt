@@ -658,11 +658,11 @@ private fun todayLine(): String {
     return "$monthDay ${weekdays[index]}"
 }
 
-/** 档位标 4⁄5 的颜色：和桌面端同一条规则（设计文档 §4.1）。 */
+/** 档位标 4⁄5 的颜色：手机端高分红、中档灰、低分黑。 */
 private fun tierColor(score: String): Color = when (normalizeScore(score).toIntOrNull() ?: 0) {
-    5, 4 -> NCMP.Ink
+    5, 4 -> NCMP.Brand
     3 -> NCMP.Muted
-    else -> NCMP.Red
+    else -> NCMP.Ink
 }
 
 /**
@@ -961,9 +961,9 @@ private fun ConfigSection(vm: AppViewModel) {
 
 /** 档位条的颜色：和曲目行档位标同一条规则（4-5 墨色 / 3 灰 / 1-2 红）。 */
 private fun tierBarColor(tier: String): Color = when (tier) {
-    "5", "4" -> NCMP.Ink
+    "5", "4" -> NCMP.Brand
     "3" -> NCMP.Muted
-    else -> NCMP.Red
+    else -> NCMP.Ink
 }
 
 /** 三个数：小标签 + 宋体大字，和桌面端记录页一致。 */

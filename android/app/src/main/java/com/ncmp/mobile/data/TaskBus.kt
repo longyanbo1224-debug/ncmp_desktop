@@ -212,23 +212,21 @@ object TaskBus {
             } else if (record.state == STATE_SUBMITTED) {
                 // 本机记录为 submitted 就按「已提交」展示（1.2.4 的历史口径）：
                 // 旧版本 / 额度用完时可能没有分数，但历史已经确认这天评过。
-                // 只有 skipped / failed 且服务端没标完成时才降级。
+                // 额外清单对已完成的曲目经常只给 completed、不给 score，所以
+                // 分数/批注即使行已经是「已提交」也要从本机记录补上，否则
+                // 只有基础 5 首看得到档位，额外 15 首全是空的。
                 val old = cur[index]
-                val recordScore = normalizeScore(record.score)
-                if (old.state == TrackState.PENDING) {
-                    val group = when {
+                cur[index] = old.copy(
+                    state = TrackState.DONE,
+                    score = old.score.ifBlank { normalizeScore(record.score) },
+                    note = old.note.ifBlank { record.note },
+                    artist = old.artist.ifBlank { record.artist },
+                    group = when {
                         old.group == "base" -> "base"
                         record.group.isNotBlank() -> record.group
                         else -> old.group
-                    }
-                    cur[index] = old.copy(
-                        state = TrackState.DONE,
-                        score = old.score.ifBlank { recordScore },
-                        note = old.note.ifBlank { record.note },
-                        artist = old.artist.ifBlank { record.artist },
-                        group = group,
-                    )
-                }
+                    },
+                )
             } else if (record.state == STATE_SKIPPED || record.state == STATE_FAILED) {
                 // 本机明确记过「跳过 / 失败」的，服务端若仍标待评，按本机状态显示。
                 // 之前这里只处理 submitted，导致跑完后一刷新又回到「待评」，
