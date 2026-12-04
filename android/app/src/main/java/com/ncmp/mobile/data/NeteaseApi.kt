@@ -478,7 +478,7 @@ class NeteaseApi {
      */
     private fun optScore(item: JSONObject): String {
         val value = item.opt("score")
-        return when (value) {
+        val direct = when (value) {
             null, JSONObject.NULL -> ""
             is String -> normalizeScore(value)
             // 服务端可能把整数档位返回成 4.0：交给 normalizeScore 统一成 "4"
@@ -486,6 +486,19 @@ class NeteaseApi {
             // 其他形状（对象 / 数组）不可能是分数，按「没有分数」处理
             else -> ""
         }
+        if (direct.isNotBlank()) return direct
+        // 已评过的额外曲目有时只返回 tags（如 "4-A-1"）而不给 score：
+        // 标签第一段就是用户当时打的档位，拿它补分数。
+        val tags = item.optJSONArray("tags") ?: return ""
+        for (i in 0 until tags.length()) {
+            val tag = tags.optString(i, "")
+            val tier = tag.takeWhile { it.isDigit() }
+            // 只认 "4-A-1" 这种评分标签，避免把纯数字标签误当分数
+            if (tier.isNotEmpty() && tag.length > tier.length && tag[tier.length] == '-') {
+                return normalizeScore(tier)
+            }
+        }
+        return ""
     }
 
     /**

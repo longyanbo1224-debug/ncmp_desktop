@@ -175,7 +175,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val extraItems = extra?.let {
                     com.ncmp.mobile.data.filterExtraItems(it.first, baseIds, baseNames)
                 }.orEmpty()
-                val items = daily.items + extraItems
+                // 服务端对已完成的额外曲目可能不给分数（或清单已换到下一批），
+                // 用本机评分账本按 workId 补一次——只要这台手机评过就能显示。
+                val ledger = com.ncmp.mobile.data.RatingLedgerStore(getApplication())
+                val items = (daily.items + extraItems).map { item ->
+                    if (item.score.isNotBlank()) item else {
+                        val known = ledger.score(api.userId, daily.id, item.work.id).orEmpty()
+                        if (known.isBlank()) item
+                        else item.copy(score = known, completed = true)
+                    }
+                }
                 // 跨天了先清空；同一天也重建一次，别把旧批次/旧运行的行越堆越多
                 if (trackDay != today) {
                     TaskBus.clearDay()
@@ -201,7 +210,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (store.isQuotaExhausted(today, daily.id.toString(), api.userId)) {
                     TaskBus.markExtraPendingDone()
                 }
-                val ledger = com.ncmp.mobile.data.RatingLedgerStore(getApplication())
                 items.filter { it.completed && it.score.isNotBlank() }.forEach { item ->
                     trackLog.record(
                         item.work.name,
