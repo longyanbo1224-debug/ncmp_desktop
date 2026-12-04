@@ -612,12 +612,12 @@ def _weekday(day: str) -> str:
 
 
 def _tier_color(tier: str) -> str:
-    """档位 → 条的颜色。和曲目行的档位标同一条规则（设计文档 §4.1）。"""
+    """档位 → 条的颜色。和曲目行的档位标同一条规则：高分红、低分黑。"""
     if tier in ("5", "4"):
-        return theme.INK
+        return theme.BRAND
     if tier == "3":
         return theme.MUTED
-    return theme.FAILED
+    return theme.INK
 
 
 def _short_day(day: str) -> str:

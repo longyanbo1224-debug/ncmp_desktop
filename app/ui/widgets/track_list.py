@@ -147,14 +147,14 @@ class TrackRow(QWidget):
         # 不归一化会显示成 "4.0⁄5"，颜色也会因为 int() 失败掉进低档红色
         self.score = clean_score(score)
         self._tier.setText(tier_mark(self.score, scale))
-        # 档位色：高档用墨色（满格），中档退一档，低档用失败色（见设计文档 §4.1）
+        # 档位色：高档用品牌红，中档退一档，低档用墨色
         value = int(self.score) if self.score else 0
         if value >= 4:
-            color = theme.INK
+            color = theme.BRAND
         elif value == 3:
             color = theme.MUTED
         else:
-            color = theme.FAILED
+            color = theme.INK
         self._tier.setStyleSheet(f"color: {color};")
 
     def set_state(self, state: str) -> None:
