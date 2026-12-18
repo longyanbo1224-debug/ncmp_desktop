@@ -49,6 +49,77 @@ class _PointsWorker(QThread):
             points = {}
         self.done.emit(points)
 
+class _SettlementWorker(QThread):
+    """在后台读本地进度文件，汇总上一周的结算核对结果。
+
+    只读本地文件、不联网，但文件可能上百 KB，照样放后台，别卡界面。
+    """
+
+    done = Signal(dict)
+
+    def run(self) -> None:  # noqa: D401
+        snapshot = {}
+        try:
+            from core.evaluation import TOTALS, aggregate, format_results, format_trial
+            from core.progress import progress_path, load_state
+            from core.settlement import weekly_summary
+
+            path = progress_path()
+            if not path.exists():
+                self.done.emit({})
+                return
+            state = load_state(path.read_bytes())
+            weeks = state.get("weeks") or {}
+            if not weeks:
+                self.done.emit({})
+                return
+
+            def order(key):
+                try:
+                    return tuple(map(int, key.split("-")))
+                except Exception:
+                    return (0, 0)
+
+            week = max(weeks, key=order)
+            stored = weeks[week]
+
+            class _Local:
+                """weekly_summary 只需要 days / salt 两个属性。"""
+
+                def __init__(self, data):
+                    self.days = data.get("days") or {}
+                    self.salt = bytes.fromhex(data["salt"])
+
+            raw = {"evaluation": {key: stored[key] for key in TOTALS if key in stored}}
+            if len(raw["evaluation"]) == len(TOTALS):
+                try:
+                    raw_summary = weekly_summary(_Local(state), week, raw)
+                    stored = {**stored, **{k: v for k, v in raw_summary.items()
+                                           if k not in ("groups", "replay", "trial")}}
+                except Exception:
+                    pass
+
+            result = aggregate({week: stored})
+            total = result["evaluateCount"]
+            snapshot = {
+                "week": week,
+                "tracked": int(stored.get("tracked") or 0),
+                "evaluate": total,
+                "accurate": result["accurateCount"],
+                "accuracy": (f"{result['accuracy']:.2%}" if result.get("accuracy") is not None
+                             else "无样本"),
+                "basic": result["basicIntegral"],
+                "quality": result["accuracyIntegral"],
+                "grouped": result["grouped"],
+                "candidates": result["candidates"],
+                "results_text": format_results(result),
+                "trial_text": format_trial(result["trial"]) if "trial" in result else "",
+            }
+        except Exception:
+            snapshot = {}
+        self.done.emit(snapshot)
+
+
 #: 口味曲线里的档位，从高到低
 _TIERS = ("5", "4", "3", "2", "1")
 
@@ -200,8 +271,36 @@ class LedgerPage(QWidget):
         self._history_lay.setContentsMargins(0, 0, 0, 0)
         self._history_lay.setSpacing(0)
         section_lay.addWidget(self._history_box)
-        outer.addWidget(self._history_section)
 
+        # ---- 周结算核对 / 五档对照 ----
+        # 数据来自本地进度文件里的 weeks 快照，后台线程读，界面不阻塞。
+        self._settle_title = QLabel("周结算核对")
+        self._settle_title.setObjectName("sectionHeading")
+        outer.addWidget(self._settle_title)
+        self._settle_hint = QLabel("上一周平台结算与你本地记录的对账结果，以及五档各自的命中上下界。")
+        self._settle_hint.setObjectName("captionText")
+        self._settle_hint.setWordWrap(True)
+        outer.addWidget(self._settle_hint)
+
+        self._settle_empty = QLabel("暂无已核对的周结算记录")
+        self._settle_empty.setObjectName("emptyState")
+        self._settle_empty.setWordWrap(True)
+        outer.addWidget(self._settle_empty)
+
+        self._settle_box = QWidget()
+        self._settle_lay = QVBoxLayout(self._settle_box)
+        self._settle_lay.setContentsMargins(0, 0, 0, 0)
+        self._settle_lay.setSpacing(theme.SP_1 + 2)
+        self._settle_box.setVisible(False)
+        outer.addWidget(self._settle_box)
+        self._settle_worker = None
+        self._settle_scheduled = False
+        # 延迟到事件循环空转时再起线程：refresh() 可能在页面还没 show、对象树还在
+        # 搭建的过程中被调用，直接 start() 会在析构时留下 "QThread: Destroyed while
+        # thread is still running"（Qt 会直接 abort 进程）。
+        QTimer.singleShot(0, self._load_settlement)
+
+        outer.addWidget(self._history_section)
     def _stat_block(self, label: str, value: str) -> QWidget:
         # 不做卡片：三个数直接坐在页面底色上（手机端记录页同样处理）
         block = QWidget()
@@ -249,6 +348,10 @@ class LedgerPage(QWidget):
 
         self._render_recent()
         self._render_history()
+        # 结算快照同样推迟到事件循环空转时再读，避免与页面搭建期抢线程。
+        if not self._settle_scheduled:
+            self._settle_scheduled = True
+            QTimer.singleShot(0, self._load_settlement)
 
         if total:
             self._subtitle.setText(
@@ -373,6 +476,85 @@ class LedgerPage(QWidget):
             except Exception:
                 pass
         self._render_points()
+
+    def _load_settlement(self) -> None:
+        """后台读本地周报快照，读完重绘这一块。"""
+        self._settle_scheduled = False
+        if self._settle_worker is not None and self._settle_worker.isRunning():
+            return
+        # 进度文件不存在时直接判空：这种情况没必要起线程，也避免空转的 QThread
+        # 在页面销毁时还活着。
+        try:
+            from core.progress import progress_path
+            exists = progress_path().exists()
+        except Exception:
+            exists = False
+        if not exists:
+            self._render_settlement({})
+            return
+        self._settle_worker = _SettlementWorker(self)
+        self._settle_worker.done.connect(self._render_settlement)
+        self._settle_worker.finished.connect(self._settle_worker.deleteLater)
+        self._settle_worker.start()
+
+    def _render_settlement(self, snapshot: dict) -> None:
+        while self._settle_lay.count():
+            item = self._settle_lay.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+
+        has_data = bool(snapshot)
+        self._settle_box.setVisible(has_data)
+        self._settle_empty.setVisible(not has_data)
+        if not has_data:
+            return
+
+        try:
+            period, number = str(snapshot.get("week") or "0-0").split("-", 1)
+            self._settle_title.setText(f"周结算核对 · 第 {period} 期第 {number} 周")
+        except Exception:
+            pass
+
+        for label, value in (
+            ("评定数", f"{snapshot.get('evaluate', 0)} 首"),
+            ("精准数", f"{snapshot.get('accurate', 0)} 首"),
+            ("准确率", str(snapshot.get("accuracy") or "无样本")),
+            ("基础分", str(snapshot.get("basic", 0))),
+            ("质量分", str(snapshot.get('quality', 0))),
+            ("本地记录", f"{snapshot.get('tracked', 0)} 首"),
+        ):
+            self._settle_lay.addWidget(self._points_row(label, value))
+
+        # 五档各自的 hits / known / unknown 与上下界
+        candidates = snapshot.get("candidates") or {}
+        for star in ("1", "2", "3", "4", "5"):
+            item = candidates.get(star)
+            if not item:
+                continue
+            lower = item.get("lower")
+            upper = item.get("upper")
+            bounds = (f"{lower:.2%} 至 {upper:.2%}" if lower is not None and upper is not None
+                      else "无样本")
+            self._settle_lay.addWidget(self._points_row(
+                f"固定 {star} 星",
+                f"命中 {item['hits']} · 可判断 {item['known']} · 未知 {item['unknown']}"
+                f" · 范围 {bounds}"))
+
+        trial_text = str(snapshot.get("trial_text") or "")
+        if trial_text:
+            self._settle_lay.addWidget(self._block_text(trial_text))
+        else:
+            results_text = str(snapshot.get("results_text") or "")
+            if results_text:
+                self._settle_lay.addWidget(self._block_text(results_text))
+
+    def _block_text(self, text: str) -> QWidget:
+        label = QLabel(text)
+        label.setObjectName("captionText")
+        label.setWordWrap(True)
+        return label
 
     def _points_row(self, label: str, value: str) -> QWidget:
         row = QWidget()

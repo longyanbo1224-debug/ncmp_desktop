@@ -14,10 +14,19 @@ from core.notes import NoteGenerator
 from core.utils.config import Config
 from core.utils.logger import Logger
 from core.rating_ledger import RatingLedger
+from core.utils.errors import UncertainSubmission
 
 
 class NoMoreWorksError(RuntimeError):
     """服务端 405「今日没有更多可评定歌曲」：当天额度已用完，不是失败。"""
+
+
+class RejectedError(RuntimeError):
+    """服务端**明确拒绝**了这次评分（回了 JSON、带响应码）。
+
+    和「结果不明」是两回事：这里服务端已经明确说了没受理，不存在重复评分的
+    风险，所以**不需要**回查确认，上层可以按普通失败处理。
+    """
 
 
 class Signer:
@@ -32,7 +41,8 @@ class Signer:
                  done_offset: int = 0,
                  on_note: Optional[Callable[[dict, str, str], None]] = None,
                  ledger: Optional[RatingLedger] = None,
-                 account: str = ""):
+                 account: str = "",
+                 score_override: Optional[Callable[[dict, int], str]] = None):
         self.session = session
         self.task_id = task_id
         self.logger = logger
@@ -48,6 +58,12 @@ class Signer:
         #: 本地评分账本：服务端确认收过的评分写一份，重跑时不再提交同一首
         self.ledger = ledger
         self.account = account
+        #: 实验模式下的档位来源：``score_override(work, index)`` 返回字符串星级。
+        #: 给 None 时行为与升级前完全一致（按策略算分）。
+        self.score_override = score_override
+        #: 本次 ``sign()`` 真正发出去的档位（实验模式下不等于策略分）。
+        #: 提交结果不明、靠回查服务端确认成功时，账本必须写这一档而不是重算的策略分。
+        self.last_score: Optional[str] = None
         self.sign_url = "https://interface.music.163.com/weapi/music/partner/work/evaluate"
         #: 确认用：写入口失败时查一次"这首到底评没评上"
         self.daily_url = "https://interface.music.163.com/api/music/partner/daily/task/get"
@@ -117,9 +133,15 @@ class Signer:
 
         判定规则搬到 ``core.scoring`` 了（纯函数，才能被"策略试算"和测试复用）；
         这里只做接线，行为与旧版完全一致。
+
+        实验模式（``score_override`` 不为 None）下，档位由实验槽位分配器给出，
+        标签仍然按同一份 :func:`scoring.tag_for` 生成。
         """
-        score = scoring.score_for(
-            work, self.config.get("score", scoring.DEFAULT_STRATEGY), index)
+        if self.score_override is not None:
+            score = str(self.score_override(work, index))
+        else:
+            score = scoring.score_for(
+                work, self.config.get("score", scoring.DEFAULT_STRATEGY), index)
         return score, scoring.tag_for(score)
     def already_rated(self, work: dict) -> Optional[str]:
         """本任务里这首是否已经被服务端确认收下；是则返回当时的分数。
@@ -161,6 +183,7 @@ class Signer:
         """
         # 评分入口处响应取消
         self._check_cancel()
+        self.last_score = None
         cached = self.already_rated(work)
         if cached is not None:
             self.logger.info(
@@ -176,6 +199,7 @@ class Signer:
             self._sleep(delay)
             csrf = str(self.session.cookies["__csrf"])
             score, tag = self._get_score_and_tag(work, score_index)
+            self.last_score = score
             # 批注：随评分一起提交（note_enabled 关闭时为空串，行为与旧版一致）
             comment = self.notes.generate(work, score)
 
@@ -230,7 +254,7 @@ class Signer:
                     if _retry + 1 >= self._MAX_ATTEMPTS:
                         self.logger.warning(
                             f"连续 {self._MAX_ATTEMPTS} 次触发频率限制，放弃这首")
-                        raise RuntimeError(
+                        raise RejectedError(
                             f"评分失败: {error_msg} (响应码: {response.get('code')})")
                     retry_delay = self.config.get_wait_time()
                     self.logger.info(
@@ -246,7 +270,8 @@ class Signer:
                     # 用独立异常安静地向上抛，避免打 ERROR 日志 + 多查一次确认接口。
                     raise NoMoreWorksError(error_msg)
                 else:
-                    raise RuntimeError(f"评分失败: {error_msg} (响应码: {response.get('code')})")
+                    raise RejectedError(
+                        f"评分失败: {error_msg} (响应码: {response.get('code')})")
 
         except NoMoreWorksError:
             # 完成信号：不按异常处理，也不写「评分异常」日志
@@ -254,23 +279,31 @@ class Signer:
         except CancelledError:
             # 取消异常向上透传，不被下面的通用 Exception 吞掉
             raise
+        except RejectedError:
+            # 服务端明确说了没受理（带了响应码）：不存在重复评分风险，
+            # 不需要回查确认，直接交给上层按普通失败处理。
+            raise
         except Exception as e:
             # 写入结果不明（超时 / 断连 / 响应不是 JSON）时，**只查一次**服务端
-            # 确认这首是否已经评上；确认到了就按成功处理，确认不到才报错。
+            # 确认这首是否已经评上；确认到了就按成功处理。
             #
-            # 绝不重投评分：超时不代表服务端没收到，重投就是重复评分，
-            # 既污染账号，也是最容易触发风控的形态（这条来自 ncmm 的做法）。
+            # 确认不到时**绝不能当普通失败继续评下一首**：超时不代表服务端没
+            # 收到，这一首可能已经评上了。带着一个结果不明的写入往下跑，
+            # 本地计数会失真，重跑又会重复评分——所以抛 UncertainSubmission，
+            # 由上层**中止本轮**并提示用户先核对。
             if self._confirm_rated(work, is_extra):
-                score = scoring.score_for(
-                    work, self.config.get("score", scoring.DEFAULT_STRATEGY),
-                    score_index)
+                # 必须用**实际发出去的那一档**：实验模式下档位来自槽位分配器，
+                # 重算成策略分会把账本和实验记录写成另一个数字。
+                score = self.last_score or self._get_score_and_tag(work, score_index)[0]
                 self.logger.warning(
                     f'歌曲「{work["name"]}」提交结果不明，但服务端已记录这次评分，按成功处理')
                 self._mark_rated(work, score)
                 self._count_success(work, score)
                 return True
             self.logger.error(f'歌曲「{work["name"]}」评分异常：{str(e)}')
-            raise RuntimeError(f"评分过程出错: {str(e)}")
+            raise UncertainSubmission(
+                f'歌曲「{work["name"]}」的提交结果无法确认，'
+                "可能已经评上，也可能没评上。先核对这一首，别马上重跑。")
 
     def _confirm_rated(self, work: dict, is_extra: bool = False) -> bool:
         """查一次服务端：这首是不是已经评过了。查不到就当没评上。

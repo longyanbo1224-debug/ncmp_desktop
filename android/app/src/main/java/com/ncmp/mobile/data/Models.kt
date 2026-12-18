@@ -77,13 +77,20 @@ data class DailyTasks(
     val count: Int,
     val completedCount: Int,
     val items: List<WorkItem>,
+    //: 服务端计分规则算出的每日额外上限（听不到规则时退回 15）
+    val extraLimit: Int = DEFAULT_EXTRA_LIMIT,
 ) {
     val complete: Boolean get() = count == completedCount
     val pending: List<Work> get() = items.filter { !it.completed }.map { it.work }
+
+    companion object {
+        const val DEFAULT_EXTRA_LIMIT = 15
+        const val LITE_EXTRA_LIMIT = 7
+    }
 }
 
 data class TaskConfig(
-    val scoreStrategy: Int = 3,          // 1=1-2分 2=2-3分 3=3-4分 4=固定4分 5=2/4交替
+    val scoreStrategy: Int = 3,          // 1=1-2分 2=2-3分 3=3-4分 4=固定4分 5=2/4交替 6=固定3分
     val waitMinSeconds: Double = 15.0,
     val waitMaxSeconds: Double = 20.0,
     val fullExtraTasks: Boolean = true,
@@ -118,6 +125,8 @@ enum class FailureKind(val label: String) {
     RISK("风控拦截"),
     NETWORK("网络异常"),
     API("接口返回错误"),
+    DATA("任务数据异常"),
+    UNCERTAIN("提交结果待确认"),
     UNKNOWN("未知错误"),
 }
 

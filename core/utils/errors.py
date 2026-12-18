@@ -19,6 +19,8 @@ RISK = "risk"
 NETWORK = "network"
 API = "api"
 UNKNOWN = "unknown"
+#: 评分请求的写入结果无法确认（超时 / 断连 / 响应不是 JSON，且回查服务端也确认不到）
+UNCERTAIN = "uncertain"
 
 #: 分类 → 给人看的标签
 LABELS = {
@@ -27,6 +29,7 @@ LABELS = {
     NETWORK: "网络异常",
     API: "接口返回错误",
     UNKNOWN: "未知错误",
+    UNCERTAIN: "提交结果待确认",
 }
 
 #: 分类 → 下一步建议（界面上显示，也进失败邮件）
@@ -39,10 +42,28 @@ HINTS = {
     API: "网易接口返回了非预期结果。稍后重试；如果反复出现，"
          "把「设置 → 运行日志」里的日志附上反馈。",
     UNKNOWN: "打开「任务」页看日志，里面有具体的报错原文。",
+    UNCERTAIN: "这一首可能已经评上了，先别重跑。到「今日」页核对一下"
+               "这首歌到底评没评上，确认后再继续。",
 }
 
 #: 网络类失败可以自动重试一次；其余一律不重试
 RETRYABLE = frozenset({NETWORK})
+
+
+class TaskError(RuntimeError):
+    """任务层面、可以安全展示给用户的错误。
+
+    文案只描述「发生了什么 / 该怎么办」，不含 Cookie、接口原文等敏感内容。
+    """
+
+
+class UncertainSubmission(TaskError):
+    """一次评分请求的写入结果无法确认。
+
+    超时 / 断连 / 响应不是 JSON 之后回查服务端也确认不到——**既不能当成功，
+    也不能当失败**：当成成功可能漏评，当成失败继续跑就会重复评分。
+    抛出它意味着上层必须**中止本轮**，绝不能接着评下一首。
+    """
 
 _NETWORK_KEYWORDS = (
     "timeout", "timed out", "connection", "max retries", "unreachable",
@@ -107,6 +128,11 @@ def classify(exc) -> Tuple[str, str, str]:
     """
     if exc is None:
         return UNKNOWN, LABELS[UNKNOWN], HINTS[UNKNOWN]
+
+    # 0. 提交结果不明必须最先判：它的异常链里通常带着 requests 的超时 / 断连，
+    #    落到下面的网络分支会被当成「重试一次就好」——而重跑正是这里要防的事。
+    if isinstance(exc, UncertainSubmission):
+        return UNCERTAIN, LABELS[UNCERTAIN], HINTS[UNCERTAIN]
 
     text = _text(exc)
     codes = set(_codes(str(exc)))

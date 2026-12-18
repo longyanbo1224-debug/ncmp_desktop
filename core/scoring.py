@@ -21,6 +21,7 @@ STRATEGIES: Dict[int, str] = {
     3: "3-4 分（默认）",
     4: "固定 4 分",
     5: "2/4 分交替",
+    6: "固定 3 分",
 }
 
 #: 默认策略（3-4 分）
@@ -81,6 +82,8 @@ def score_for(work: dict, strategy: int = DEFAULT_STRATEGY,
         return "4" if latin else "3"
     if strategy == 5:
         return "2" if int(index) % 2 == 0 else "4"
+    if strategy == 6:
+        return "3"
     return "4"
 
 

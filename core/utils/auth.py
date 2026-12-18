@@ -1,5 +1,8 @@
 import hashlib
 from typing import Dict, Tuple, Optional
+
+import requests
+
 from core.utils.logger import Logger
 try:
     from pyncm.apis.login import LoginViaCellphone
@@ -93,3 +96,27 @@ class AuthService:
         except Exception as e:
             self.logger.error(f"pyncm 登录过程发生异常: {str(e)}")
             return False, None
+
+    def validate_new_cookies(self, music_u: str, csrf: str) -> Tuple[bool, str]:
+        """在一个**独立**的会话里校验新登录态，通过了才允许写回。
+
+        不复用 ``self.session``：登录会话里可能残留上一轮的 Cookie，
+        混在一起校验会得出「有效」的假结论，把没验证过的值写进本地存储。
+
+        :returns: ``(是否有效, 说明文案)``。任何异常都转成 ``(False, 文案)``，
+            调用方只需看第一个值。
+        """
+        if not music_u or not csrf:
+            return False, "新登录态缺少 MUSIC_U 或 __csrf"
+
+        session = requests.Session()
+        try:
+            for name, value in (("MUSIC_U", music_u), ("__csrf", csrf)):
+                session.cookies.set(name, value, domain=".music.163.com", secure=True)
+            from core.validators.cookie import CookieValidator
+
+            return CookieValidator(session, self.logger).validate()
+        except Exception as e:
+            return False, f"新登录态校验失败: {str(e)}"
+        finally:
+            session.close()

@@ -153,6 +153,10 @@ class TaskWorker(QThread):
         except Exception:
             local_submitted = 0
             local_extra_done = 0
+        # 五档随机对照实验：开启后 bot 自己在验证账号后打开实验进度文件，
+        # 每首歌的星级改由实验分配（忽略 score 策略）。
+        # 进度文件损坏 / 已有任务在跑 / 槽位不合法时任务直接失败，
+        # 绝不中途降级成普通策略——那会污染对照。
         bot = MusicPartnerBot(
             config=config,
             logger=Logger(),
@@ -164,6 +168,7 @@ class TaskWorker(QThread):
             on_works=self._on_works,
             local_submitted_count=local_submitted,
             local_extra_done=local_extra_done,
+            trial=bool(config.get("score_five_test", False)),
         )
         try:
             ok = bot.run()

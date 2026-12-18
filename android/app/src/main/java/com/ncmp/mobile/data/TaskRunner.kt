@@ -17,7 +17,7 @@ import kotlin.random.Random
 /** 服务端 405「今日没有更多可评定歌曲」：当天已没有可评的歌，不是额度异常。 */
 class NoMoreWorksException(message: String) : RuntimeException(message)
 
-/** 每天额外任务的固定上限（基础 5 + 额外 15 = 20 首）。 */
+/** 每天额外任务的硬上限（服务端规则算出的额度不会超过它）。 */
 private const val EXTRA_DAILY_MAX = 15
 
 class TaskRunner(
@@ -105,7 +105,9 @@ class TaskRunner(
             val quotaDone = quotaStore?.isQuotaExhausted(
                 TrackLogStore.today(), daily.id.toString(), api.userId,
             ) == true
-            val extraLimit = if (config.fullExtraTasks) EXTRA_DAILY_MAX else 7
+            // 额外额度直接从服务端计分规则算（daily.extraLimit），不再靠撞 405 才知道
+            val extraLimit = daily.extraLimit.coerceIn(0, EXTRA_DAILY_MAX)
+                .let { if (config.fullExtraTasks) it else minOf(it, DailyTasks.LITE_EXTRA_LIMIT) }
             val baseCount = daily.count.coerceAtLeast(1)
             val ledgerDone = ledger?.count(api.userId, daily.id) ?: 0
             val localComplete = ledgerDone >= baseCount + extraLimit
@@ -170,6 +172,7 @@ class TaskRunner(
                     baseNames,
                     localExtraDone,
                     baseCount = daily.count,
+                    extraLimit = extraLimit,
                 )
                 if (quotaExhausted) {
                     // 记住「今天这个任务额度已用完」，下次本地直接跳过
@@ -268,6 +271,11 @@ class TaskRunner(
         try {
             api.getExtraTasks()
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: UncertainSubmission) {
+            throw e
+        } catch (e: TaskDataException) {
+            // 验货失败说明服务端给的数据说不清：沿用旧清单就等于绕过校验继续提交
             throw e
         } catch (_: Exception) {
             null
@@ -407,7 +415,13 @@ class TaskRunner(
                     }
                     return true
                 }
-                throw e
+                // 确认不到：既不能当成功也不能当失败。超时不代表服务端没收到，
+                // 接着评下一首就可能重复评分——整轮中止，让用户先核对这一首。
+                onTrack(work, TrackState.FAILED)
+                throw UncertainSubmission(
+                    "歌曲「${work.name}」的提交结果无法确认，可能已经评上，也可能没评上。" +
+                        "先核对这一首，别马上重跑。",
+                )
             }
             val code = resp.optInt("code", -1)
             if (code == 200) {
@@ -453,6 +467,7 @@ class TaskRunner(
             3 -> if (hasEnglish) "4" else "3"
             // 2/4 混合：按今日第几首严格交替，基础 5 + 额外 15 正好各 10 首
             5 -> if (index % 2 == 0) "2" else "4"
+            6 -> "3"
             else -> "4"
         }
     }
@@ -464,6 +479,7 @@ class TaskRunner(
         baseNames: Set<String> = emptySet(),
         localExtraDone: Int = 0,
         baseCount: Int = 0,
+        extraLimit: Int? = null,
     ) {
         val fetched = preloaded ?: api.getExtraTasks().let { (items, _) ->
             val kept = filterExtraItems(items, baseIds, baseNames)
@@ -481,7 +497,8 @@ class TaskRunner(
         // 整份清单都摆进曲目表（含已评的）：今天已经评完时，这里至少看得见评过哪些歌
         onQueue(fetched.first)
         val full = config.fullExtraTasks
-        val dailyLimit = if (full) EXTRA_DAILY_MAX else 7
+        val dailyLimit = extraLimit?.coerceIn(0, EXTRA_DAILY_MAX)
+            ?: if (full) EXTRA_DAILY_MAX else DailyTasks.LITE_EXTRA_LIMIT
         val maxNew = (dailyLimit - extraBefore).coerceAtLeast(0)
         var target = minOf(uncompleted.size, maxNew)
 
@@ -516,6 +533,11 @@ class TaskRunner(
                 val refreshed = try {
                     api.getExtraTasks()
                 } catch (e: CancellationException) {
+                    throw e
+                } catch (e: UncertainSubmission) {
+                    throw e
+                } catch (e: TaskDataException) {
+                    // 验货失败不能当成「补跑检查失败」吞掉：继续跑就是绕过校验提交
                     throw e
                 } catch (e: Exception) {
                     log("补跑检查失败，结束额外评分: ${e.message}")
@@ -588,11 +610,17 @@ class TaskRunner(
                     // 等待节奏由 sign() 在每次真实请求前统一控制，这里不再重复等
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: UncertainSubmission) {
+                    // 提交结果不明：整轮中止，绝不接着评下一首
+                    log("${e.message}")
+                    throw e
                 } catch (e: NoMoreWorksException) {
                     log("今日已没有更多可评定歌曲，今日额外额度已用完")
                     noMore = true
                     quotaExhausted = true
                     break
+                } catch (e: TaskDataException) {
+                    throw e
                 } catch (e: Exception) {
                     log("处理歌曲 ${work.name} 失败，尝试下一个: ${e.message}")
                 }
@@ -639,6 +667,16 @@ private val RISK_CODES = setOf("-460", "-461", "-462", "8821")
 private val COOKIE_CODES = setOf("301", "-2", "-10", "250")
 
 fun classify(e: Throwable): Pair<FailureKind, String> {
+    // 必须放在网络分支之前：提交结果不明常由超时/断连引起，
+    // 落到 NETWORK 就会被当成「重试一次就好」，而重试就是重复评分。
+    if (e is UncertainSubmission) {
+        return FailureKind.UNCERTAIN to
+            "这一首可能已经评上了，先别重跑。到「今日」页核对一下这首歌到底评没评上，确认后再继续。"
+    }
+    if (e is TaskDataException) {
+        return FailureKind.DATA to
+            "服务端给的任务数据不完整或有重复，今天不提交任何评分。先核对「今日」页的歌单，再重新运行。"
+    }
     val text = throwableChainText(e).lowercase()
     val codes = CODE_RE.findAll(text).map { it.groupValues[1] }.toSet()
 

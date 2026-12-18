@@ -76,8 +76,9 @@ class DailyQuotaTest(unittest.TestCase):
             task._process_tasks({
                 "id": "task",
                 "works": [
-                    {"work": {"name": n, "authorName": ""}, "completed": False}
-                    for n in ("a", "b", "c")
+                    {"work": {"id": i, "name": n, "authorName": "某歌手"},
+                     "completed": False}
+                    for i, n in enumerate(("a", "b", "c"), start=1)
                 ],
             })
         finally:

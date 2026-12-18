@@ -7,7 +7,8 @@
 字段对应 ncmp setting.json，gh_token 走 keyring：
     Cookie_MUSIC_U、Cookie___csrf、netease_phone、netease_password、
     netease_md5_password、wait_time_min、wait_time_max、score、
-    full_extra_tasks、notify_email、email_password、smtp_server、smtp_port、
+    full_extra_tasks、score_five_test、weekly_report、
+    notify_email、email_password、smtp_server、smtp_port、
     gh_token / gh_repo / notify_email（keyring）、workflow_name、workflow_branch
 
 定时执行字段（AppConfig，不入 setting.json）：
@@ -15,7 +16,8 @@
 
 分组：
     - 网易云账号：Cookie + 手机号 + 密码（明文/MD5）
-    - 任务参数：wait_time_min/max、score、full_extra_tasks
+    - 任务参数：wait_time_min/max、score、full_extra_tasks、
+      score_five_test（五档随机对照实验）、weekly_report（周结算核对）
     - 邮件通知：notify_email、email_password、smtp_server、smtp_port
     - 定时执行：启用开关 + 触发时间 + 模式（本地/云端/两者）
     - GitHub Actions（云端执行）：gh_token、gh_repo、workflow_name、workflow_branch
@@ -39,6 +41,7 @@ from app.cookie_store import CookieStore
 from app.ui import dialogs, theme
 from app.ui.icons import eye_icon
 from app.workers.cookie_check_worker import CookieCheckWorker
+from app.workers.diagnostics_worker import DiagnosticsWorker
 from core.utils.config import Config
 from core.utils.logger import Logger
 from core.utils.notification import NotificationService
@@ -55,6 +58,8 @@ SETTINGS_FIELDS = (
     "wait_time_max",
     "score",
     "full_extra_tasks",
+    "score_five_test",
+    "weekly_report",
     "note_enabled",
     "note_voice",
     "note_length",
@@ -85,6 +90,8 @@ DEFAULTS: Dict[str, Any] = {
     "wait_time_max": 20,
     "score": 3,
     "full_extra_tasks": True,
+    "score_five_test": False,
+    "weekly_report": False,
     "note_enabled": False,
     "note_voice": "restrained",
     "note_length": "standard",
@@ -173,10 +180,24 @@ FIELD_HINTS: Dict[str, Dict[str, str]] = {
         "tooltip": "每次评分之间等待的最大秒数（默认 20），实际等待在 min~max 间随机。",
     },
     "score": {
-        "tooltip": "评分策略：1=1-2 分，2=2-3 分，3=3-4 分（默认），4=固定 4 分，5=2/4 分按当天第几首交替。",
+        "tooltip": "评分策略：1=1-2 分，2=2-3 分，3=3-4 分（默认），4=固定 4 分，5=2/4 分按当天第几首交替，6=固定 3 分。",
     },
     "full_extra_tasks": {
         "tooltip": "勾选后完成所有额外任务，而非只完成固定加分的 7 个。",
+    },
+    "score_five_test": {
+        "tooltip": (
+            "五档随机对照实验。勾选后每首歌的星级由实验随机分配（1~5 星均衡轮转），\n"
+            "忽略上面的评分策略；系统会记录每档的命中情况，在「记录」页给出各档准确率对照。\n"
+            "实验需要凑齐样本才出结论，期间请勿混用策略分。"
+        ),
+    },
+    "weekly_report": {
+        "tooltip": (
+            "周结算核对。勾选后每次任务结束会自动核对上一周的结算结果\n"
+            "（评定数 / 精准数 / 积分），并把核对结果发到通知邮箱。\n"
+            "核对只读服务端公开数据，不会改动任何评分。"
+        ),
     },
     "note_enabled": {
         "tooltip": (
@@ -301,6 +322,7 @@ class SettingsPage(QWidget):
         super().__init__(parent)
         self._controls: Dict[str, Any] = {}
         self._gh_worker: Optional[_GitHubActionWorker] = None
+        self._diag_worker: Optional[DiagnosticsWorker] = None
         self._loading_controls = False
         # 业务字段走 Config；定时字段走 AppConfig（独立文件，不入 setting.json）
         self._app_config = AppConfig()
@@ -534,6 +556,7 @@ class SettingsPage(QWidget):
         score.addItem("3-4 (策略 3，默认)", 3)
         score.addItem("固定 4 (策略 4)", 4)
         score.addItem("2/4 交替 (策略 5)", 5)
+        score.addItem("固定 3 (策略 6)", 6)
         score.setCurrentIndex(2)  # 默认策略 3
         self._apply_hint(score, "score")
         form.addRow("score", score)
@@ -544,6 +567,32 @@ class SettingsPage(QWidget):
         self._apply_hint(full_extra, "full_extra_tasks")
         form.addRow("full_extra_tasks", full_extra)
         self._controls["full_extra_tasks"] = full_extra
+
+        # score_five_test：五档随机对照实验
+        five_test = QCheckBox("五档随机对照实验（忽略 score 策略，随机分配 1~5 星）")
+        self._apply_hint(five_test, "score_five_test")
+        form.addRow("score_five_test", five_test)
+        self._controls["score_five_test"] = five_test
+
+        # weekly_report：周结算核对 + 周报邮件
+        weekly = QCheckBox("任务结束时核对上一周结算并发送周报邮件")
+        self._apply_hint(weekly, "weekly_report")
+        form.addRow("weekly_report", weekly)
+        self._controls["weekly_report"] = weekly
+
+        # 诊断：复制只读诊断信息（脱敏，不含任何 Cookie / 密码）
+        diag_row = QWidget()
+        diag_lay = QHBoxLayout(diag_row)
+        diag_lay.setContentsMargins(0, 0, 0, 0)
+        diag_lay.setSpacing(theme.SP_2)
+        self._diag_btn = QPushButton("复制诊断信息")
+        self._diag_btn.setToolTip(
+            "只读采集服务端公开的结算/任务概况并复制到剪贴板；\n"
+            "所有 id 都会脱敏，不含 Cookie、密码、token。")
+        self._diag_btn.clicked.connect(self._copy_diagnostics)
+        diag_lay.addWidget(self._diag_btn)
+        diag_lay.addStretch(1)
+        form.addRow("诊断", diag_row)
 
     def _build_note_section(self) -> None:
         """批注（乐评文案）：开关、语气、字数上限。"""
@@ -1078,6 +1127,8 @@ class SettingsPage(QWidget):
         self._set_control("wait_time_max", int(_val("wait_time_max")))
         self._set_control("score", int(_val("score")))
         self._set_control("full_extra_tasks", bool(_val("full_extra_tasks")))
+        self._set_control("score_five_test", bool(_val("score_five_test")))
+        self._set_control("weekly_report", bool(_val("weekly_report")))
         self._set_control("note_enabled", bool(_val("note_enabled")))
         self._set_control("note_voice", str(_val("note_voice")))
         legacy_cap = int(_val("note_max_chars"))
@@ -1725,6 +1776,36 @@ class SettingsPage(QWidget):
             dialogs.success(self, "Cookie 验证", msg)
         else:
             dialogs.warn(self, "Cookie 验证", msg)
+
+    def _copy_diagnostics(self) -> None:
+        """采集并复制一份脱敏诊断报告（后台线程，不冻界面）。"""
+        btn = getattr(self, "_diag_btn", None)
+        if self._diag_worker is not None and self._diag_worker.isRunning():
+            return
+        if isinstance(btn, QPushButton):
+            btn.setEnabled(False)
+            btn.setText("采集中…")
+        self._diag_worker = DiagnosticsWorker(self)
+        self._diag_worker.done.connect(self._on_diagnostics_done)
+        self._diag_worker.start()
+
+    def _on_diagnostics_done(self, ok: bool, text: str) -> None:
+        btn = getattr(self, "_diag_btn", None)
+        if isinstance(btn, QPushButton):
+            btn.setEnabled(True)
+            btn.setText("复制诊断信息")
+        if not ok:
+            dialogs.warn(self, "诊断信息", text)
+            return
+        try:
+            from PySide6.QtGui import QGuiApplication
+            clipboard = QGuiApplication.clipboard()
+            if clipboard is not None:
+                clipboard.setText(text)
+        except Exception as e:
+            dialogs.warn(self, "诊断信息", f"复制到剪贴板失败：{e}")
+            return
+        dialogs.success(self, "诊断信息", "已复制到剪贴板（内容已脱敏，可直接粘贴反馈）。")
 
     def _test_github_connection(self) -> None:
         """测试 gh_token + gh_repo 能否访问 GitHub API（GET /repos/{repo}）。

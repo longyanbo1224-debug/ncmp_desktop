@@ -305,7 +305,12 @@ class NeteaseApi {
     suspend fun getDailyTasks(): DailyTasks {
         val json = getJson(DAILY_TASK_URL)
         val data = json.optJSONObject("data") ?: JSONObject()
+        // 先验货再解析：不合格就整单拒收，绝不带病提交
+        RowValidator.checkedSnapshot(data)
         val id = data.opt("id") ?: ""
+        if (!RowValidator.validId(id)) {
+            throw TaskDataException("服务端返回的任务数据有问题：缺少任务 id。为避免评错或重复评分，今天先不提交任何评分。")
+        }
         val count = data.optInt("count", 0)
         val completedCount = data.optInt("completedCount", 0)
         val items = mutableListOf<WorkItem>()
@@ -322,7 +327,33 @@ class NeteaseApi {
                 ),
             )
         }
-        return DailyTasks(id, count, completedCount, items)
+        return DailyTasks(id, count, completedCount, items, extraLimitOf(data))
+    }
+
+    /**
+     * 每日额外评分上限：直接用服务端给的计分规则算，不再每次白等 15~20 秒撞 405。
+     *
+     * 规则字段缺失或形状不对时退回保守默认值。
+     */
+    private fun extraLimitOf(data: JSONObject): Int {
+        val limits = data.optJSONObject("dailyTaskScoreLimit") ?: return DailyTasks.DEFAULT_EXTRA_LIMIT
+        val extraPoints = asPositiveInt(
+            limits.opt("dailyExtendEvaluateScore"), 1,
+        )
+        val maxExtraScore = asPositiveInt(
+            limits.opt("dailyMaxExtendEvaluateScore"), DailyTasks.DEFAULT_EXTRA_LIMIT,
+        )
+        if (extraPoints <= 0) return DailyTasks.DEFAULT_EXTRA_LIMIT
+        return (maxExtraScore / extraPoints).coerceIn(0, DailyTasks.DEFAULT_EXTRA_LIMIT)
+    }
+
+    private fun asPositiveInt(value: Any?, default: Int): Int {
+        val parsed = when (value) {
+            is Number -> value.toInt()
+            is String -> value.trim().toIntOrNull()
+            else -> null
+        } ?: return default
+        return if (parsed > 0) parsed else default
     }
 
     /** 返回 (整份清单, 已完成数量)。整份都要：已评的也要显示在曲目表里。 */
@@ -332,6 +363,8 @@ class NeteaseApi {
             throw IOException("获取额外任务失败：${json.optString("message", "未知错误")}")
         }
         val arr = json.optJSONArray("data") ?: throw IOException("获取额外任务失败：无数据")
+        // 先验货再解析：任一行不合格整单拒收（额外行必须带 resourceId）
+        RowValidator.checkedRows(arr, extra = true)
         val items = mutableListOf<WorkItem>()
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue

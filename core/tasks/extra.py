@@ -3,7 +3,10 @@ import random
 from typing import Dict, List, Tuple, Optional
 from core import CancelledError
 from core.scoring import clean_score
+from core.utils.errors import TaskError, UncertainSubmission
+from core.validators.rows import checked_rows
 from ..signer import NoMoreWorksError, Signer
+from .daily import check_trial_slots
 
 
 def _work_key(work: Dict) -> str:
@@ -22,7 +25,7 @@ def _work_key(work: Dict) -> str:
 
 class ExtraTask:
     def __init__(self, session, logger, config, on_progress=None, cancel_event=None,
-                 on_note=None, on_works=None, ledger=None, account=""):
+                 on_note=None, on_works=None, ledger=None, account="", trial=None):
         self.session = session
         self.logger = logger
         self.config = config
@@ -35,6 +38,9 @@ class ExtraTask:
         # 本地评分账本与账号：重跑时跳过已确认收下的评分
         self.ledger = ledger
         self.account = account
+        #: 实验槽位分配器（可选）：提供 ``arm_for(extra)`` 与 ``record(work_id, score, extra)``。
+        #: 为 None 时行为与升级前完全一致。
+        self.trial = trial
         self.api = {
             "extra_list": "https://interface.music.163.com/api/music/partner/extra/wait/evaluate/work/list",
             "report_listen": "https://interface.music.163.com/weapi/partner/resource/interact/report"
@@ -100,6 +106,10 @@ class ExtraTask:
         try:
             self.last_all = []
             self._prefetched = self._get_extra_tasks(emit=False)
+        except (CancelledError, TaskError):
+            # 取消和验货失败都不能被「预取失败」吞掉：验货失败说明服务端给的
+            # 数据说不清，继续跑就等于绕过校验去提交。
+            raise
         except Exception as e:
             self._prefetched = None
             try:
@@ -109,7 +119,8 @@ class ExtraTask:
                 pass
 
     def process_extra_tasks(self, task_id: str, refresh: bool = False,
-                            local_extra_done: int = 0) -> None:
+                            local_extra_done: int = 0,
+                            extra_limit: Optional[int] = None) -> None:
         """处理额外的评分任务。
 
         每轮结束后重新拉一次任务列表：单首失败被跳过时，服务端仍把它标成
@@ -118,6 +129,8 @@ class ExtraTask:
         :param refresh: 忽略执行前预取的清单，重新拉一次。额外接口是分批
             返回的：基础任务评完后才会放出下一批，沿用旧预取会让一轮只评到
             15 首，用户还得再点一次执行才能到 20 首。
+        :param extra_limit: 今日额外额度。优先用服务端计分规则算出来的值，
+            不传时回落到旧版硬编码（完整模式 15 / 轻量模式 7）。
         """
         try:
             self.quota_exhausted = False
@@ -131,6 +144,10 @@ class ExtraTask:
             else:
                 try:
                     extra_tasks, completed_count = self._get_extra_tasks()
+                except (CancelledError, TaskError):
+                    # 取消和验货失败都要中止：验货失败说明服务端给的数据说不清，
+                    # 沿用旧批次就等于绕过校验继续提交。
+                    raise
                 except Exception:
                     if stale is None:
                         raise
@@ -139,7 +156,10 @@ class ExtraTask:
                     extra_tasks, completed_count = stale
             self._remember_completed(task_id, getattr(self, "last_all", []) or [])
             full = bool(self.config.get('full_extra_tasks', False))
-            limit = self._DAILY_MAX if full else 7
+            if extra_limit is None:
+                limit = self._DAILY_MAX if full else 7
+            else:
+                limit = max(0, int(extra_limit))
             # 今日已完成的额外曲目：服务端清单里的已评作品 + 本机账本里今天
             # 已提交的额外曲目，取较大者——服务端额外清单是分批的，早上评过的
             # 几首这次可能不再列出，只按清单算会把剩余额度多算，进度显示成 1/15
@@ -187,6 +207,9 @@ class ExtraTask:
                     # 补跑前重新核对服务端状态，别拿旧列表硬跑
                     try:
                         extra_tasks, completed_count = self._get_extra_tasks()
+                    except (CancelledError, TaskError):
+                        # 取消和验货失败都要中止本轮，不能当成「补跑检查失败」吞掉
+                        raise
                     except Exception as e:
                         self.logger.warning(f"补跑检查失败，结束额外评分: {e}")
                         break
@@ -243,6 +266,17 @@ class ExtraTask:
 
                     except CancelledError:
                         # 取消异常必须向上传递，不能按单首失败吞掉
+                        raise
+                    except UncertainSubmission:
+                        # 这一首的写入结果无法确认：它可能已经评上了。
+                        # 继续跑下一首会让本轮带着一个结果不明的写入结束，
+                        # 本地计数失真、重跑必然重复评分——必须整轮中止。
+                        self.logger.error(
+                            f'歌曲「{work.get("name") or "未知曲目"}」提交结果不明，'
+                            "中止本轮评分以免重复评分")
+                        raise
+                    except TaskError:
+                        # 验货失败 / 实验槽位不合法：一首都不能再提交，整轮中止。
                         raise
                     except Exception as e:
                         # 服务端说没有更多可评的歌了：这是完成信号，不是额度异常
@@ -330,6 +364,9 @@ class ExtraTask:
             # 这里剔除，确保「基础 5 + 额外 15 = 20」的额度和曲目表都不重复计数
             extra_tasks = [t for t in (response["data"] or [])
                            if isinstance(t, dict) and not self._is_base_work(t)]
+            # 剔除之后才验货：缺 id / id 重复 / 待评行缺 resourceId 都会让
+            # 「评的是哪首歌」说不清，必须在提交任何一首之前停下。
+            extra_tasks = checked_rows(extra_tasks, extra=True)
             #: 最近一次拉到的整份清单，供上层与基础任务合并后一次性交给界面
             self.last_all = extra_tasks
             if emit:
@@ -353,6 +390,14 @@ class ExtraTask:
                              score_index: int = 0) -> bool:
         """处理单个额外评分任务。返回服务端是否真的记下了这次评分。"""
         work = task['work']
+        trial = getattr(self, "trial", None)
+        override = None
+        if trial is not None:
+            check_trial_slots(trial)
+
+            def override(_work, _index, _t=trial):
+                return str(_t.arm_for(True))
+
         try:
             signer = Signer(
                 self.session, task_id, self.logger, self.config,
@@ -363,22 +408,33 @@ class ExtraTask:
                 on_note=self.on_note,
                 ledger=self.ledger,
                 account=self.account,
+                score_override=override,
             )
 
             # 本任务已确认收下的，连听歌上报都不用再发
             if signer.already_rated(work) is not None:
-                return signer.sign(work, is_extra=True, score_index=score_index)
+                rated = signer.sign(work, is_extra=True, score_index=score_index)
+                if rated and trial is not None:
+                    trial.record(work.get("id"), signer.last_score, True)
+                return rated
 
             # 1. 上报听歌记录
             self._report_listen(work)
 
             # 2. 评分
-            return signer.sign(work, is_extra=True, score_index=score_index)
+            rated = signer.sign(work, is_extra=True, score_index=score_index)
+            if rated and trial is not None:
+                trial.record(work.get("id"), signer.last_score, True)
+            return rated
         except NoMoreWorksError:
             # 当天额度用完：正常的完成信号，不按「处理失败」打 ERROR
             raise
         except CancelledError:
             # 用户在评分入口处取消，直接透传，不按失败记录日志
+            raise
+        except UncertainSubmission:
+            # 结果不明必须原样透传：上层要靠它中止整轮并提示用户核对，
+            # 在这里转成普通失败就会被上面的 per-song 分支吞掉。
             raise
         except Exception as e:
             self.logger.error(f"处理额外任务失败 - {work['name']}: {str(e)}")

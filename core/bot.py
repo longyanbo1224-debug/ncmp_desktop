@@ -19,7 +19,8 @@ class MusicPartnerBot:
                  on_works: Optional[Callable[[list], None]] = None,
                  quota_state: Optional[QuotaState] = None,
                  local_submitted_count: int = 0,
-                 local_extra_done: int = 0):
+                 local_extra_done: int = 0,
+                 trial=None):
         self.config = config
         self.logger = logger
         self.session = session
@@ -41,6 +42,11 @@ class MusicPartnerBot:
         #: 本机今日记录里已提交的「额外」曲目数（由界面层传入）：
         #: 服务端额外清单是分批的，早上评过的可能不再列出，剩余额度得靠它补足。
         self.local_extra_done = int(local_extra_done or 0)
+        #: 五档对照实验开关。
+        #: ``True``（或任何真值 bool）→ 由 bot 自己在账号校验后打开进度文件并持有锁；
+        #: 非 bool 的对象 → 视为已实现 ``arm_for``/``record`` 的分配器，直接透传；
+        #: ``None``/``False`` → 行为与升级前完全一致，连 trial_progress 都不导入。
+        self.trial = trial
         #: 当前账号 id（验证用户信息时拿到），账本按账号隔离
         self.account_id = ""
         #: 服务端明确返回「今日没有更多」：当天额外额度已用完。
@@ -75,6 +81,26 @@ class MusicPartnerBot:
             self._verify_user()
             self._step("验证用户信息", "success")
 
+            # 五档对照实验：账号 id 到这里才知道，进度文件由 bot 自己打开，
+            # 锁一直持有到整个评分流程结束（在 run() 的 finally 里释放）。
+            # 打开失败（损坏 / 已有任务在跑 / 账号不一致）直接让本次任务失败：
+            # 实验中途降级成普通策略会污染对照。
+            trial = self.trial
+            self._trial_ctx = None
+            if isinstance(trial, bool):
+                if trial:
+                    from core.trial_progress import Progress
+                    try:
+                        self._trial_ctx = Progress.open(self.account_id)
+                        progress = self._trial_ctx.__enter__()
+                        trial = progress.begin()
+                    except Exception as trial_err:
+                        self.logger.error(
+                            f"五档对照实验无法开始，本次任务停止：{trial_err}")
+                        raise
+                else:
+                    trial = None
+
             self._check_cancel()
             self._step("拉取每日任务", "running")
             daily_task = DailyTask(
@@ -84,8 +110,10 @@ class MusicPartnerBot:
                 on_note=self.on_note,
                 ledger=self.ledger,
                 account=self.account_id,
+                trial=trial,
             )
             complete, task_data = daily_task._get_daily_tasks()
+            snapshot = getattr(daily_task, "last_snapshot", None)
             self._remember_completed(task_data.get("id"),
                                      task_data.get("works") or [])
             self._step("拉取每日任务", "success")
@@ -101,6 +129,7 @@ class MusicPartnerBot:
                 on_works=self.on_works,
                 ledger=self.ledger,
                 account=self.account_id,
+                trial=trial,
             )
             base_works = list(task_data.get("works") or [])
             for item in base_works:
@@ -113,7 +142,13 @@ class MusicPartnerBot:
             # 命中时只跳过**评分**，仍拉一次只读的额外清单用于显示完整曲目
             # （不发评分请求、不等待）。
             full = bool(self.config.get("full_extra_tasks", False))
-            extra_limit = 15 if full else 7
+            # 今日额外额度优先用服务端给的计分规则算出来（extraLimit = 额外总分
+            # 上限 ÷ 每首额外分），不用再撞到「没有更多」才知道。规则字段缺失时
+            # 回落旧版的硬编码，行为与升级前完全一致。
+            if snapshot is not None:
+                extra_limit = snapshot.extra_cap(full)
+            else:
+                extra_limit = 15 if full else 7
             base_count = max(1, int(task_data.get("count") or 0))
             ledger_done = self.ledger.count(self.account_id, task_data.get("id"))
             local_complete = ledger_done >= base_count + extra_limit
@@ -168,12 +203,18 @@ class MusicPartnerBot:
                 )
                 extra_task.process_extra_tasks(
                     task_data["id"], refresh=not complete,
-                    local_extra_done=local_extra_done)
+                    local_extra_done=local_extra_done,
+                    extra_limit=extra_limit)
                 self.extra_all_done = bool(getattr(extra_task, "quota_exhausted", False))
                 if self.extra_all_done:
                     # 记住「今天这个任务额度已用完」，下次重跑直接跳过
                     self.quota_state.mark(self.account_id, task_data.get("id"))
             self._step("额外评分任务", "success")
+            # 周结算核对属于附加动作：任何失败都只记日志，绝不影响本次任务结果。
+            try:
+                self._weekly_settlement()
+            except Exception as settle_err:
+                self.logger.warning(f"周结算核对失败（不影响本次任务）: {settle_err}")
             return True
 
         except CancelledError:
@@ -187,6 +228,41 @@ class MusicPartnerBot:
             self.last_error = e
             self._step(self._current_step, "failed")
             return False
+        finally:
+            ctx = getattr(self, "_trial_ctx", None)
+            if ctx is not None:
+                self._trial_ctx = None
+                try:
+                    ctx.__exit__(None, None, None)
+                except Exception as release_err:
+                    self.logger.warning(f"释放实验进度锁失败: {release_err}")
+
+    def _weekly_settlement(self) -> None:
+        """核对上一周结算。异常由 run() 捕获，只记日志，不影响本次任务结果。"""
+        from core.partner import PartnerReader
+        from core.progress import Progress
+        from core.settlement import update_weekly
+        from core.utils.notification import NotificationService
+
+        if not self.account_id:
+            return
+        reader = PartnerReader(self.session)
+        home = reader.read("home")
+        if not (isinstance(home, dict) and isinstance(home.get("integral"), dict)):
+            return
+        period, week = home.get("period"), home.get("week")
+        if not (type(period) is int and 1 <= period <= 9999
+                and type(week) is int and 1 <= week <= 4):
+            return
+        current = f"{period}-{week}"
+        notifier = None
+        if self.config.get("weekly_report"):
+            try:
+                notifier = NotificationService(self.config, self.logger)
+            except Exception as notify_err:
+                self.logger.warning(f"周报通知初始化失败: {notify_err}")
+        with Progress.open(self.account_id) as progress:
+            update_weekly(reader, progress, current, self.logger, self.config, notifier)
 
     def _emit_works(self, works) -> None:
         """把今日曲目清单交给界面（每项含 work / score / completed）。

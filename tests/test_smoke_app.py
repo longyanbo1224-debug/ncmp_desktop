@@ -167,12 +167,14 @@ class TestScoringPreview(unittest.TestCase):
         works = [{"name": "Song A", "authorName": "X"},
                  {"name": "夜航西飞", "authorName": "某乐队"}]
         result = scoring.compare(works)
-        self.assertEqual(set(result), {1, 2, 3, 4, 5})
+        self.assertEqual(set(result), {1, 2, 3, 4, 5, 6})
         # 含拉丁字母的那首在 3-4 档拿 4 分，纯中文那首拿 3 分
         self.assertEqual(result[3], {"4": 1, "3": 1})
         self.assertEqual(result[4], {"4": 2})
         # 2/4 混合按预演顺序交替
         self.assertEqual(result[5], {"2": 1, "4": 1})
+        # 固定 3 分：两首都是 3
+        self.assertEqual(result[6], {"3": 2})
 
     def test_describe_is_human_readable(self):
         from core import scoring

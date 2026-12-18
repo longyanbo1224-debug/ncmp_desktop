@@ -200,6 +200,10 @@ class Config:
             config["score"] = int(score)
         if full_extra_tasks := os.getenv("FULL_EXTRA_TASKS"):
             config["full_extra_tasks"] = full_extra_tasks.lower() in ("1", "true", "yes")
+        if score_five_test := os.getenv("SCORE_FIVE_TEST"):
+            config["score_five_test"] = score_five_test.lower() in ("1", "true", "yes")
+        if weekly_report := os.getenv("WEEKLY_REPORT"):
+            config["weekly_report"] = weekly_report.lower() in ("1", "true", "yes")
         return config
 
     def _load_env_credentials(self) -> Dict:
@@ -263,6 +267,10 @@ class Config:
         config.setdefault("notify_on_task_done", True)
         config.setdefault("notify_on_cookie_expired", True)
         config.setdefault("notify_on_schedule", True)
+        # 五档随机对照实验：开启后每日评分的星级由实验随机分配，忽略 score 策略
+        config.setdefault("score_five_test", False)
+        # 周结算核对：开启后任务结束时自动核对上一周结算并可选发周报邮件
+        config.setdefault("weekly_report", False)
 
     # ------------------------------------------------------------------
     # 对外 API

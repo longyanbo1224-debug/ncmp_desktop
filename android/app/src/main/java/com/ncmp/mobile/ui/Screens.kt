@@ -833,7 +833,7 @@ private fun ConfigSection(vm: AppViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val options = listOf(1 to "1-2分", 2 to "2-3分", 3 to "3-4分", 4 to "固定4分", 5 to "2/4交替")
+                    val options = listOf(1 to "1-2分", 2 to "2-3分", 3 to "3-4分", 4 to "固定4分", 5 to "2/4交替", 6 to "固定3分")
                     options.forEach { (value, label) ->
                         FilterChip(
                             selected = vm.scoreStrategy == value,

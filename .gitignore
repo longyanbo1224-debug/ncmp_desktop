@@ -32,3 +32,6 @@ build_log*.txt
 
 # Windows 快捷方式不入库
 *.lnk
+
+# 上游参考快照（ACAne0320/ncmp），仅供对齐行为，不入库
+.upstream_ref/
