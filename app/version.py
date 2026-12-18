@@ -9,6 +9,10 @@ __version__ = "1.2.8"
 GITHUB_REPO = "longyanbo1224-debug/ncmp_desktop"
 RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 API_LATEST_RELEASE = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+#: releases/latest 的 302 跳转入口。api.github.com 国内常连不上，
+#: 走这个网页通道只读最终地址就能拿到 tag，不必解析 HTML。
+WEB_LATEST_RELEASE = f"https://github.com/{GITHUB_REPO}/releases/latest"
+RELEASES_LIST_URL = f"https://github.com/{GITHUB_REPO}/releases"
 
 
 def parse_version(text: str) -> tuple:

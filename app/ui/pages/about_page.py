@@ -6,8 +6,15 @@
 （v1.2 一度改成"先说定位、再说来历"的长版本，太啰嗦，又回到这一版：
 关于页是查信息的地方，不是讲故事的页面。）
 """
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from app.ui import theme
 from app.version import GITHUB_REPO, RELEASES_URL, __version__
@@ -47,6 +54,9 @@ def _link(url: str, label: str) -> str:
 class AboutPage(QWidget):
     """关于页。"""
 
+    #: 用户点了「检查更新」。不自带逻辑，交给主窗口起线程。
+    check_update_requested = Signal()
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._build_ui()
@@ -78,6 +88,22 @@ class AboutPage(QWidget):
         self._update_label.setWordWrap(True)
         self._update_label.setVisible(False)
         layout.addWidget(self._update_label)
+
+        # 手动检查：自动检查有 24 小时节流，等不起时点这个（跳过节流）
+        check_row = QHBoxLayout()
+        check_row.setContentsMargins(0, theme.SP_2, 0, 0)
+        check_row.setSpacing(theme.SP_3)
+        self._check_button = QPushButton("检查更新")
+        self._check_button.setObjectName("secondaryButton")
+        self._check_button.setCursor(Qt.PointingHandCursor)
+        self._check_button.clicked.connect(self.check_update_requested)
+        check_row.addWidget(self._check_button)
+        # 手动检查的结果（"已是最新版" / "连不上服务器"），用完即清
+        self._check_status = QLabel("")
+        self._check_status.setObjectName("captionText")
+        check_row.addWidget(self._check_status)
+        check_row.addStretch(1)
+        layout.addLayout(check_row)
 
         layout.addSpacing(theme.SP_6)
 
@@ -137,6 +163,12 @@ class AboutPage(QWidget):
         self._update_label.setOpenExternalLinks(True)
         self._update_label.setTextInteractionFlags(Qt.TextBrowserInteraction)
         self._update_label.setVisible(True)
+
+    def set_check_status(self, text: str, busy: bool = False) -> None:
+        """手动检查的状态行；busy 时按钮禁用并显示「正在检查…」。"""
+        self._check_status.setText(text)
+        self._check_button.setEnabled(not busy)
+        self._check_button.setText("正在检查…" if busy else "检查更新")
 
     @staticmethod
     def _deps_text() -> str:

@@ -449,7 +449,7 @@ fun MainScreen(vm: AppViewModel) {
                 HistoryContent(vm)
             }
         } else {
-            AboutContent(Modifier.padding(padding))
+            AboutContent(Modifier.padding(padding), vm)
         }
     }
 }
@@ -1130,12 +1130,19 @@ private const val REFERENCE_URL = "https://github.com/3899/ncmm"
  * 手机端以前只有顶栏一行版本号，找不到项目主页、更新地址和许可信息。
  */
 @Composable
-private fun AboutContent(modifier: Modifier = Modifier) {
+private fun AboutContent(modifier: Modifier = Modifier, vm: AppViewModel) {
     val context = LocalContext.current
     val versionName = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull().orEmpty()
+    }
+    // 手动检查的提示条：显示 2.5 秒后自动清掉
+    LaunchedEffect(vm.updateHint) {
+        if (vm.updateHint.isNotEmpty()) {
+            delay(2500)
+            vm.clearUpdateHint()
+        }
     }
     Column(
         modifier
@@ -1163,6 +1170,20 @@ private fun AboutContent(modifier: Modifier = Modifier) {
         AboutLink(context, "GitHub", GITHUB_URL)
         ThinRule()
         AboutLink(context, "更新与下载", MIRROR_RELEASES_URL)
+        ThinRule()
+        AboutAction(
+            label = if (vm.updateChecking) "正在检查更新…" else "检查更新",
+            enabled = !vm.updateChecking,
+            onClick = { vm.checkUpdate(force = true) },
+        )
+        if (vm.updateHint.isNotEmpty()) {
+            Text(
+                vm.updateHint,
+                fontSize = 12.sp,
+                color = NCMP.Muted,
+                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+            )
+        }
 
         Spacer(Modifier.height(22.dp))
         AboutHeading("致谢")
@@ -1210,6 +1231,20 @@ private fun AboutLink(context: Context, label: String, url: String) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable { openUrl(context, url) }
+            .padding(vertical = 12.dp),
+    )
+}
+
+/** 和 [AboutLink] 同形的可点行，但执行动作而不是开链接；禁用时降为次要色。 */
+@Composable
+private fun AboutAction(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        fontSize = 13.sp,
+        color = if (enabled) NCMP.Brand else NCMP.Muted,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 12.dp),
     )
 }

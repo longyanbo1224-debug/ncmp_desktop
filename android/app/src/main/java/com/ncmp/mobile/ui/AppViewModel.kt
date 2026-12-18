@@ -107,6 +107,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var updateInfo by mutableStateOf<UpdateInfo?>(null)
         private set
 
+    /** 手动「检查更新」的结果文案；非空时关于页显示一行，2.5 秒后自动清掉。 */
+    var updateHint by mutableStateOf("")
+        private set
+
+    /** 手动检查进行中，防止重复点。 */
+    var updateChecking by mutableStateOf(false)
+        private set
+
     init {
         loadSession()
         observeTaskBus()
@@ -118,29 +126,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 启动时查一次新版；同一版本提示过一次就不再弹。失败静默。 */
-    fun checkUpdate() {
+    /**
+     * 查新版；同一版本提示过一次就不再弹。
+     *
+     * 时间戳**只在真的连上远端之后**才写（见 [UpdateChecker.UpdateCheckResult]）——
+     * 一次网络抖动不该锁死后面 24 小时。
+     *
+     * @param force 手动触发，跳过 24 小时节流
+     */
+    fun checkUpdate(force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (now - store.lastUpdateCheck < 24 * 60 * 60 * 1000L) return
-        store.lastUpdateCheck = now
+        if (!force && now - store.lastUpdateCheck < 24 * 60 * 60 * 1000L) return
+        if (updateChecking) return
+        updateChecking = true
         viewModelScope.launch {
-            val app = getApplication<Application>()
-            val current = try {
-                app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
-            } catch (_: Exception) {
-                ""
+            try {
+                val app = getApplication<Application>()
+                val current = try {
+                    app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
+                } catch (_: Exception) {
+                    ""
+                }
+                if (current.isBlank()) {
+                    if (force) updateHint = "读不到当前版本号，无法检查"
+                    return@launch
+                }
+                val result = UpdateChecker.check(current)
+                if (result.reachable) store.lastUpdateCheck = now
+                val info = result.info
+                when {
+                    info != null && info.version != store.lastUpdatePrompt -> updateInfo = info
+                    // 手动触发时把结果说清楚，别再静默
+                    !force -> Unit
+                    !result.reachable -> updateHint = "连不上更新服务器，稍后再试"
+                    else -> updateHint = "已是最新版本（当前 ${current.removePrefix("v")}）"
+                }
+            } finally {
+                updateChecking = false
             }
-            if (current.isBlank()) return@launch
-            val info = UpdateChecker.check(current) ?: return@launch
-            if (info.version != store.lastUpdatePrompt) updateInfo = info
         }
     }
 
+    /** 关掉版本提醒弹窗；记下版本号，同一版不再弹。 */
     fun dismissUpdate() {
         updateInfo?.let {
             store.lastUpdatePrompt = it.version
             updateInfo = null
         }
+    }
+
+    /** 关于页手动检查的提示条，用完即弃。 */
+    fun clearUpdateHint() {
+        updateHint = ""
     }
 
     fun refreshHistory() {

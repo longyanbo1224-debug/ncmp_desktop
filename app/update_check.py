@@ -7,24 +7,39 @@
 程序自己没法验证。签名之前，自动更新不能做。
 
 频率限制：最多 24 小时查一次，时间戳记在 AppConfig 里，
-避免每次启动都去打 GitHub 的接口。
+避免每次启动都去打 GitHub 的接口。**时间戳只在真的连上远端之后才写**——
+网络抖动不该把后面 24 小时一起锁死（手动检查会先一步发现这个问题）。
 """
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import requests
 from PySide6.QtCore import QThread, Signal
 
-from app.version import API_LATEST_RELEASE, RELEASES_URL, is_newer
+from app.version import (
+    API_LATEST_RELEASE,
+    RELEASES_LIST_URL,
+    RELEASES_URL,
+    WEB_LATEST_RELEASE,
+    is_newer,
+)
 
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = 8
 _MIN_INTERVAL = timedelta(hours=24)
 _LAST_CHECK_KEY = "last_update_check"
+
+
+class CheckResult(NamedTuple):
+    """:attr reachable: 是否连上了远端；连上但没新版时 :attr tag 是当前最新版。"""
+
+    reachable: bool
+    tag: str = ""
+    url: str = ""
 
 
 def _should_check() -> bool:
@@ -51,13 +66,72 @@ def _mark_checked() -> None:
         pass
 
 
+def _fetch_via_api() -> Optional[CheckResult]:
+    """通道 1：GitHub API（JSON）。连上就算 reachable，哪怕已是最新版。"""
+    resp = requests.get(
+        API_LATEST_RELEASE,
+        timeout=_TIMEOUT,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "ncmp-desktop",
+        },
+    )
+    if resp.status_code != 200:
+        logger.debug("更新检查 API 返回 %s", resp.status_code)
+        return None
+    data = resp.json()
+    tag = str(data.get("tag_name") or "").strip()
+    if not tag:
+        return None
+    return CheckResult(True, tag, str(data.get("html_url") or RELEASES_URL))
+
+
+def _fetch_via_web_redirect() -> Optional[CheckResult]:
+    """通道 2：releases/latest 的 302 跳转。
+
+    github.com 会把 /releases/latest 重定向到 /releases/tag/vX.Y.Z，
+    跟完跳转读最终地址的最后一段就是 tag，不必解析 HTML。
+    """
+    resp = requests.get(
+        WEB_LATEST_RELEASE,
+        timeout=_TIMEOUT,
+        headers={"User-Agent": "ncmp-desktop"},
+        allow_redirects=True,
+    )
+    if resp.status_code != 200:
+        logger.debug("更新检查网页通道返回 %s", resp.status_code)
+        return None
+    tag = str(resp.url or "").rstrip("/").rsplit("/", 1)[-1].strip()
+    # 没跳转（停在 /latest）或跳到别处时取不到像样的 tag，视为此路不通
+    if not tag or tag.lower() == "latest" or not tag.lower().startswith("v"):
+        return None
+    return CheckResult(True, tag, f"{RELEASES_LIST_URL}/tag/{tag}")
+
+
+def fetch_latest() -> CheckResult:
+    """两条通道依次尝试，全都不通返回 ``CheckResult(False)``。"""
+    for name, fetch in (("api", _fetch_via_api), ("web", _fetch_via_web_redirect)):
+        try:
+            result = fetch()
+        except Exception as e:
+            logger.debug("更新检查通道 %s 失败: %s", name, e)
+            continue
+        if result is not None:
+            return result
+    return CheckResult(False)
+
+
 class UpdateChecker(QThread):
     """后台线程查最新 release。
 
     :signal checked: (是否有新版本, 远端版本号, 下载页 URL)
+    :signal failed: 两个通道都没连上（手动检查时据此提示用户）
+    :signal uptodate: 连上了，但已经是最新版（手动检查时据此提示用户）
     """
 
     checked = Signal(bool, str, str)
+    failed = Signal()
+    uptodate = Signal()
 
     def __init__(self, parent=None, force: bool = False) -> None:
         super().__init__(parent)
@@ -66,30 +140,19 @@ class UpdateChecker(QThread):
     def run(self) -> None:
         if not self._force and not _should_check():
             return
-        try:
-            resp = requests.get(
-                API_LATEST_RELEASE,
-                timeout=_TIMEOUT,
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "User-Agent": "ncmp-desktop",
-                },
-            )
-            _mark_checked()
-            if resp.status_code != 200:
-                # 仓库没有 release、被限流、网络不通——都当作"没查到"，不打扰用户
-                logger.debug("更新检查返回 %s", resp.status_code)
-                return
-            data = resp.json()
-            tag = str(data.get("tag_name") or "").strip()
-            url = str(data.get("html_url") or RELEASES_URL)
-            if is_newer(tag):
-                logger.info("发现新版本 %s", tag)
-                self.checked.emit(True, tag, url)
-            else:
-                self.checked.emit(False, tag, url)
-        except Exception as e:
-            logger.debug("更新检查失败: %s", e)
+        result = fetch_latest()
+        if not result.reachable:
+            logger.debug("更新检查：两条通道都没连上")
+            # 没连上就不写时间戳，否则一次抖动会锁死 24 小时
+            self.failed.emit()
+            return
+        _mark_checked()
+        if is_newer(result.tag):
+            logger.info("发现新版本 %s", result.tag)
+            self.checked.emit(True, result.tag, result.url)
+        else:
+            self.uptodate.emit()
+            self.checked.emit(False, result.tag, result.url)
 
 
 def open_releases_page(url: str = RELEASES_URL) -> None:

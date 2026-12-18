@@ -108,6 +108,7 @@ class MainWindow(QMainWindow):
         self._ledger = LedgerPage()
         self._settings = SettingsPage()
         self._about = AboutPage()
+        self._about.check_update_requested.connect(self._on_check_update_requested)
         self._stack.addWidget(self._dashboard)
         self._stack.addWidget(self._login)
         self._stack.addWidget(self._task)
@@ -593,6 +594,38 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # 更新检查
     # ------------------------------------------------------------------
+    def _on_check_update_requested(self) -> None:
+        """关于页的「检查更新」：手动触发，跳过 24 小时节流。"""
+        try:
+            if getattr(self, "_update_checker", None) is not None \
+                    and self._update_checker.isRunning():
+                return
+            self._about.set_check_status("", busy=True)
+            self._update_checker = UpdateChecker(self, force=True)
+            self._update_checker.checked.connect(self._on_update_checked)
+            self._update_checker.failed.connect(self._on_update_failed)
+            self._update_checker.uptodate.connect(self._on_update_uptodate)
+            self._update_checker.start()
+        except Exception:
+            self._about.set_check_status("检查失败，稍后再试")
+
+    def _on_update_failed(self) -> None:
+        """两条通道都没连上。只在手动检查时提示，自动检查保持安静。"""
+        if not self._is_manual_update_check():
+            return
+        self._about.set_check_status("连不上更新服务器，稍后再试")
+
+    def _on_update_uptodate(self) -> None:
+        """连上了但已是最新版。只在手动检查时提示。"""
+        if not self._is_manual_update_check():
+            return
+        self._about.set_check_status(f"已是最新版本（当前 v{__version__}）")
+
+    def _is_manual_update_check(self) -> bool:
+        """当前这次检查是不是用户点「检查更新」发起的。"""
+        checker = getattr(self, "_update_checker", None)
+        return checker is not None and bool(getattr(checker, "_force", False))
+
     def _on_update_checked(self, has_update: bool, version: str, url: str) -> None:
         """后台查到新版本：托盘提示 + 关于页入口，窗口可见时再弹一次窗。
 
@@ -608,6 +641,7 @@ class MainWindow(QMainWindow):
             self._about.set_update_available(version, url)
         except Exception:
             pass
+        self._about.set_check_status(f"发现新版本 {version}")
         if not self.isVisible():
             return
         try:
