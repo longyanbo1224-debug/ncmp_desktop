@@ -50,7 +50,7 @@ jobs:
           if-no-files-found: error
 
   # ------------------------------------------------------------------
-  # 手机端：Gradle 出 debug APK（仓库里没有 release 签名配置，先发 debug 包）
+  # 手机端：Gradle 出 release APK（固定密钥库签名，可覆盖升级）
   # ------------------------------------------------------------------
   build-android:
     runs-on: ubuntu-latest
@@ -72,16 +72,31 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
 
-      - name: 编译 debug APK
+      # 密钥库文件在仓库里，密码在 Secrets 里。
+      # 缺 Secret 时构建照常进行但回落到 debug 签名——那会导致用户必须卸载重装，
+      # 所以这里显式失败，别悄悄出一个不可覆盖升级的包。
+      - name: 检查签名密钥
+        env:
+          NCMP_KEYSTORE_PASSWORD: ${{ secrets.NCMP_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$NCMP_KEYSTORE_PASSWORD" ]; then
+            echo "::error::缺少 Secret NCMP_KEYSTORE_PASSWORD，release 包会回落成 debug 签名"
+            exit 1
+          fi
+          test -f android/ncmp-release.jks || { echo "::error::仓库里没有 android/ncmp-release.jks"; exit 1; }
+
+      - name: 编译 release APK
         working-directory: android
+        env:
+          NCMP_KEYSTORE_PASSWORD: ${{ secrets.NCMP_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
   # ------------------------------------------------------------------

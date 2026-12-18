@@ -35,3 +35,10 @@ build_log*.txt
 
 # 上游参考快照（ACAne0320/ncmp），仅供对齐行为，不入库
 .upstream_ref/
+
+# 签名密钥库必须入库：Android 靠签名判断「同一个 App」，
+# 密钥丢了就再也签不出可覆盖升级的包，用户只能卸载重装。
+# 密码走环境变量 / GitHub Secrets，文件本身不敏感。
+!android/ncmp-release.jks
+*.jks
+!android/ncmp-release.jks

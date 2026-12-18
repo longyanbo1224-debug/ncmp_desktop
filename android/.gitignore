@@ -7,3 +7,8 @@ build/
 /captures
 .externalNativeBuild/
 .cxx/
+
+# 签名密钥库：已单独入仓库（见根目录 .gitignore 的白名单）。
+# 这里只挡住误提交的第二份副本。
+*.jks.bak
+keystore.properties

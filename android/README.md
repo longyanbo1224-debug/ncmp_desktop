@@ -27,9 +27,38 @@ build_android.bat
 
 ## 签名
 
-当前为 **debug 签名**，可直接安装测试，但不能上架应用商店。正式发布需要在 `app/build.gradle.kts` 配置 `signingConfigs` 生成 release 包。
+**release 包用固定密钥库**：`android/ncmp-release.jks`（4096 位 RSA，有效期 30 年）。
 
-发布产物（GitHub Releases 里的 `ncmp-mobile.apk`）即由本目录构建，版本号见 `app/build.gradle.kts` 的 `versionName`。
+密钥库文件入库，密码走环境变量 / GitHub Secrets：
+
+| 环境变量 | 说明 |
+|---|---|
+| `NCMP_KEYSTORE_PASSWORD` | 密钥库密码（必需） |
+| `NCMP_KEY_ALIAS` | 别名，默认 `ncmp` |
+| `NCMP_KEY_PASSWORD` | 密钥密码，默认同库密码 |
+
+本地出包：
+
+```bash
+set NCMP_KEYSTORE_PASSWORD=你的密码
+gradlew :app:assembleRelease
+# 产物：app/build/outputs/apk/release/app-release.apk
+```
+
+没配密码时 `signingConfigs.release` 留空，Gradle 回落到 debug 签名——
+本地调试仍能出包，但**这样的包不能发**：debug 签名用的是
+`~/.android/debug.keystore`，CI 每次跑在新机器上都会重新生成，
+签名每次都不同，用户升级时会遇到「签名不一致，需卸载后重装」。
+
+证书指纹（升级排查用）：
+
+```
+SHA-256: bac049f4126ddb718dcc9c3ebfdaec3155c54cf83a3a49135afa0c21539b08f9
+SHA-1:   8206ab85b862ac34fb559344e409015a6b6a5536
+```
+
+> 密钥库丢了就再也签不出同签名的包，所有用户只能卸载重装（本地数据会丢）。
+> 建议把 `ncmp-release.jks` 和密码一起备份到密码管理器。
 
 ## 目录结构
 

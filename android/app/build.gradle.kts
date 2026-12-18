@@ -16,6 +16,23 @@ android {
         versionName = "1.2.8"
     }
 
+    // 签名配置必须在 buildTypes 之前：release 构建要引用它。
+    signingConfigs {
+        create("release") {
+            // 密钥库文件入库，密码从环境变量读（本地）或 GitHub Secrets（CI）。
+            // 没配密码时留空，Gradle 会回落到 debug 签名，本地调试仍能出包。
+            val storePath = rootProject.file("ncmp-release.jks")
+            val storePassword = System.getenv("NCMP_KEYSTORE_PASSWORD").orEmpty()
+            if (storePath.exists() && storePassword.isNotEmpty()) {
+                storeFile = storePath
+                this.storePassword = storePassword
+                keyAlias = System.getenv("NCMP_KEY_ALIAS").orEmpty().ifEmpty { "ncmp" }
+                keyPassword = System.getenv("NCMP_KEY_PASSWORD").orEmpty()
+                    .ifEmpty { storePassword }
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -23,6 +40,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // 正式包必须用固定密钥库签名。
+            // debug 签名用的是 ~/.android/debug.keystore：CI 每次跑在新机器上
+            // 都会重新生成，签名每次都不同，用户升级时就会遇到「签名不一致，
+            // 需卸载后重装」。
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
