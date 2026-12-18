@@ -92,6 +92,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      # 必须 checkout：body_path 要读仓库里的 release-notes/<tag>.md，
+      # 没有这一步时文件不存在，softprops 会静默建出一个正文为空的 Release。
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
