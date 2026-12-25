@@ -28,7 +28,6 @@ import json
 from typing import Any, Dict, Optional, Tuple
 
 from PySide6.QtCore import QPoint, QSize, Qt, QThread, Signal
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
     QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea,
@@ -40,6 +39,8 @@ from app.cloud.actions_trigger import ActionsTrigger
 from app.cookie_store import CookieStore
 from app.ui import dialogs, theme
 from app.ui.icons import eye_icon
+from app.ui.widgets.card import Card
+from app.ui.widgets.password_edit import PasswordEdit
 from app.workers.cookie_check_worker import CookieCheckWorker
 from app.workers.diagnostics_worker import DiagnosticsWorker
 from core.utils.config import Config
@@ -434,28 +435,21 @@ class SettingsPage(QWidget):
         outer.addWidget(bar)
 
     def _new_section(self, title: str, intro: str = "") -> QFormLayout:
-        """建一个分组：小标题 + 一条细线 + 字段。
+        """建一个分组卡片：小标题 + 字段。
 
-        **不套卡片。** 字段直接坐在页面底色上，只有输入框是白的。
-        :param intro: 可选的说明段落，放在细线下方、字段上方。
+        每个分组是一张白色圆角卡片（v1.2.9 卡片化）。
+        :param intro: 可选的说明段落，放在标题下方、字段上方。
         :returns: 该分组的 QFormLayout，调用方往里 addRow。
         """
-        container = QWidget()
-        box = QVBoxLayout(container)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(0)
+        container = Card()
+        box = container.body
+        box.setSpacing(theme.SP_1)
 
         heading = QLabel(title)
         heading.setObjectName("sectionHeading")
         box.addWidget(heading)
 
-        box.addSpacing(theme.SP_1)
-
-        rule = QFrame()
-        rule.setObjectName("rule")
-        box.addWidget(rule)
-
-        box.addSpacing(theme.SP_3)
+        box.addSpacing(theme.SP_2)
 
         if intro:
             caption = QLabel(intro)
@@ -996,7 +990,10 @@ class SettingsPage(QWidget):
         tt = hint.get("tooltip")
         if ph and hasattr(ctrl, "setPlaceholderText"):
             try:
-                ctrl.setPlaceholderText(ph)
+                if isinstance(ctrl, PasswordEdit):
+                    ctrl.set_hint(ph)
+                else:
+                    ctrl.setPlaceholderText(ph)
             except Exception:
                 pass
         if tt and hasattr(ctrl, "setToolTip"):
@@ -1022,14 +1019,21 @@ class SettingsPage(QWidget):
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(theme.SP_2)
-        edit = QLineEdit()
+        edit = PasswordEdit()
         edit.setObjectName("pwdEdit")
         edit.setEchoMode(QLineEdit.Password)
-        # 密钥/令牌通常是长串：用等宽小字显示（圆点更窄、字形对齐），
-        # 宽度和其他输入框保持一致，不单独缩窄——否则整列参差不齐。
-        mono = QFont("Consolas")
-        mono.setPixelSize(theme.FS_CAPTION)
-        edit.setFont(mono)
+        # 等宽字 + 隐藏态小圆点都写在 QSS 里（QLineEdit#pwdEdit[masked="true"]），
+        # 这里只负责打属性。不能用 setFont——QSS 的 font-size 会把它盖掉，
+        # 只有属性变化后重新 polish 才能改字号。
+        edit.setProperty("masked", False)
+        edit.ensurePolished()
+        # 行高按普通输入框定：明文/掩码两种字号切换时行高不跟着变，点眼睛不会跳一下
+        probe = QLineEdit()
+        probe.ensurePolished()
+        edit.setFixedHeight(probe.sizeHint().height())
+        edit.setProperty("masked", True)
+        edit.style().unpolish(edit)
+        edit.style().polish(edit)
         if read_only:
             edit.setReadOnly(True)
         self._apply_hint(edit, field_key)
@@ -1048,7 +1052,7 @@ class SettingsPage(QWidget):
         eye.setFixedSize(22, 22)
 
         def _toggle(checked: bool) -> None:
-            edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+            edit.set_masked(not checked)
             eye.setIcon(eye_icon(checked))
             eye.setToolTip("隐藏" if checked else "显示")
 

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from app.task_history import TaskHistory
 from app.track_log import TrackLog, clean_score
 from app.ui import theme
+from app.ui.widgets.card import Card
 from app.ui.widgets.track_list import TrackList
 
 
@@ -173,7 +174,8 @@ class LedgerPage(QWidget):
         self._subtitle.setObjectName("subtitle")
         outer.addWidget(self._subtitle)
 
-        # ---- 三个数 ----
+        # ---- 卡片：三个数 ----
+        stat_card = Card(emphasis="primary")
         numbers = QHBoxLayout()
         numbers.setSpacing(theme.SP_4)
         self._stat_streak = self._stat_block("连续", "0 天")
@@ -182,12 +184,14 @@ class LedgerPage(QWidget):
         for block in (self._stat_streak, self._stat_tracks, self._stat_notes):
             numbers.addWidget(block)
         numbers.addStretch(1)
-        outer.addLayout(numbers)
+        stat_card.body.addLayout(numbers)
+        outer.addWidget(stat_card)
 
         # ---- 合伙人积分/等级（有数据才显示）----
         # 数字来自任务结束后缓存的那次查询；拿不到就整块隐藏，
         # 不填 0 假装有收益。
         # 标题行常显：即使还没数据，也能手动点「刷新」去查一次。
+        points_card = Card()
         self._points_header = QWidget()
         head = QHBoxLayout(self._points_header)
         head.setContentsMargins(0, 0, 0, 0)
@@ -199,39 +203,43 @@ class LedgerPage(QWidget):
         self._points_refresh.setObjectName("textButton")
         self._points_refresh.clicked.connect(self.refresh_points)
         head.addWidget(self._points_refresh)
-        outer.addWidget(self._points_header)
+        points_card.body.addWidget(self._points_header)
 
         self._points_empty = QLabel("点「刷新」获取积分与称号")
         self._points_empty.setObjectName("captionText")
-        outer.addWidget(self._points_empty)
+        points_card.body.addWidget(self._points_empty)
 
         self._points_box = QWidget()
         self._points_lay = QVBoxLayout(self._points_box)
         self._points_lay.setContentsMargins(0, 0, 0, 0)
         self._points_lay.setSpacing(theme.SP_1 + 2)
-        outer.addWidget(self._points_box)
+        points_card.body.addWidget(self._points_box)
         self._points_worker = None
+        outer.addWidget(points_card)
 
-        # ---- 口味曲线 ----
+        # ---- 卡片：口味曲线 ----
+        curve_card = Card()
         curve_title = QLabel("口味曲线")
         curve_title.setObjectName("sectionHeading")
-        outer.addWidget(curve_title)
+        curve_card.body.addWidget(curve_title)
         self._curve_hint = QLabel("每一档你给过多少首。")
         self._curve_hint.setObjectName("captionText")
-        outer.addWidget(self._curve_hint)
+        curve_card.body.addWidget(self._curve_hint)
         self._curve_box = QWidget()
         self._curve_lay = QVBoxLayout(self._curve_box)
         self._curve_lay.setContentsMargins(0, 0, 0, 0)
         self._curve_lay.setSpacing(theme.SP_1 + 2)
-        outer.addWidget(self._curve_box)
+        curve_card.body.addWidget(self._curve_box)
         self._curve_empty = QLabel("还没有评分记录。跑一次之后，这里会长出你的口味曲线。")
         self._curve_empty.setObjectName("emptyState")
-        outer.addWidget(self._curve_empty)
+        curve_card.body.addWidget(self._curve_empty)
+        outer.addWidget(curve_card)
 
         # 打卡格子只在首页出现；记录页不再重复一张
 
-        # ---- 最近曲目 ----
+        # ---- 卡片：最近曲目 ----
         # 最近曲目可能几十条，默认收起（与手机端一致），点标题右侧的按钮展开
+        recent_card = Card()
         self._recent_expanded = False
         self._recent_header = QWidget()
         recent_head = QHBoxLayout(self._recent_header)
@@ -247,18 +255,18 @@ class LedgerPage(QWidget):
         self._recent_toggle.setCursor(Qt.PointingHandCursor)
         self._recent_toggle.clicked.connect(self.toggle_recent)
         recent_head.addWidget(self._recent_toggle)
-        outer.addWidget(self._recent_header)
+        recent_card.body.addWidget(self._recent_header)
 
         self._recent = TrackList()
         self._recent.setVisible(False)
         # 展开时给一块能看的高度（约 5~6 行），不再和上面的内容抢空间
         self._recent.setMinimumHeight(300)
-        outer.addWidget(self._recent)
+        recent_card.body.addWidget(self._recent)
+        outer.addWidget(recent_card)
 
-        # ---- 执行情况（与手机端同构：一天一条，可展开）----
-        self._history_section = QWidget()
-        section_lay = QVBoxLayout(self._history_section)
-        section_lay.setContentsMargins(0, 0, 0, 0)
+        # ---- 卡片：执行情况（与手机端同构：一天一条，可展开）----
+        self._history_section = Card()
+        section_lay = self._history_section.body
         section_lay.setSpacing(theme.SP_1)
         history_title = QLabel("执行情况")
         history_title.setObjectName("sectionHeading")
@@ -272,27 +280,29 @@ class LedgerPage(QWidget):
         self._history_lay.setSpacing(0)
         section_lay.addWidget(self._history_box)
 
-        # ---- 周结算核对 / 五档对照 ----
+        # ---- 卡片：周结算核对 / 五档对照 ----
         # 数据来自本地进度文件里的 weeks 快照，后台线程读，界面不阻塞。
+        settle_card = Card()
         self._settle_title = QLabel("周结算核对")
         self._settle_title.setObjectName("sectionHeading")
-        outer.addWidget(self._settle_title)
+        settle_card.body.addWidget(self._settle_title)
         self._settle_hint = QLabel("上一周平台结算与你本地记录的对账结果，以及五档各自的命中上下界。")
         self._settle_hint.setObjectName("captionText")
         self._settle_hint.setWordWrap(True)
-        outer.addWidget(self._settle_hint)
+        settle_card.body.addWidget(self._settle_hint)
 
         self._settle_empty = QLabel("暂无已核对的周结算记录")
         self._settle_empty.setObjectName("emptyState")
         self._settle_empty.setWordWrap(True)
-        outer.addWidget(self._settle_empty)
+        settle_card.body.addWidget(self._settle_empty)
 
         self._settle_box = QWidget()
         self._settle_lay = QVBoxLayout(self._settle_box)
         self._settle_lay.setContentsMargins(0, 0, 0, 0)
         self._settle_lay.setSpacing(theme.SP_1 + 2)
         self._settle_box.setVisible(False)
-        outer.addWidget(self._settle_box)
+        settle_card.body.addWidget(self._settle_box)
+        outer.addWidget(settle_card)
         self._settle_worker = None
         self._settle_scheduled = False
         # 延迟到事件循环空转时再起线程：refresh() 可能在页面还没 show、对象树还在
@@ -302,7 +312,7 @@ class LedgerPage(QWidget):
 
         outer.addWidget(self._history_section)
     def _stat_block(self, label: str, value: str) -> QWidget:
-        # 不做卡片：三个数直接坐在页面底色上（手机端记录页同样处理）
+        # 三个数放在统计卡片里（卡片由 _build_ui 提供）
         block = QWidget()
         lay = QVBoxLayout(block)
         lay.setContentsMargins(0, 0, theme.SP_5, 0)

@@ -20,11 +20,12 @@ from PySide6.QtCore import Qt
 # ----------------------------------------------------------------------
 # 颜色 —— 中性色（五个）
 # ----------------------------------------------------------------------
-GROUND = "#F5F5F5"   # 页面底色：中性浅灰，网易云那套白底＋灰底的分层
+GROUND = "#F3F4F6"   # 页面底色：偏冷的中性浅灰（v1.2.9 现代化）
 PANEL = "#FFFFFF"    # 读数面板：输入框、日志、二维码框、卡片
-INK = "#1A1A1A"      # 主要文字
-MUTED = "#6B6B6B"    # 次要文字、说明文字、等待状态的文字（对比度 4.89:1）
-RULE = "#E5E5E5"     # 细线、边框
+INK = "#111827"      # 主要文字
+MUTED = "#6B7280"    # 次要文字、说明文字、等待状态的文字（对比度 4.89:1）
+RULE = "#E7E9EE"     # 细线、边框
+CARD_BORDER = "#ECEEF2"  # 卡片描边：比 RULE 更淡一档，卡片靠投影分层
 
 # ----------------------------------------------------------------------
 # 颜色 —— 品牌色
@@ -94,19 +95,19 @@ def state_text(state: str) -> str:
 # ----------------------------------------------------------------------
 # 中性色的派生（悬停／按下／禁用），不对外暴露为语义
 # ----------------------------------------------------------------------
-_HOVER_BG = "#F2F2F2"      # 白底控件悬停
-_PRESSED_BG = "#EBEBEB"    # 白底控件按下
+_HOVER_BG = "#F1F3F5"      # 白底控件悬停
+_PRESSED_BG = "#E6E9ED"    # 白底控件按下
 # 扁平控件（按钮、下拉）：用填充色代替描边，和手机端的实心按钮/chip 一致
-_CONTROL_BG = "#F2F2F2"
-_CONTROL_HOVER = "#E9E9E9"
-_CONTROL_PRESSED = "#E1E1E1"
-_DISABLED_BG = "#F0F0F0"   # 禁用底
-_DISABLED_FG = "#B0B0B0"   # 禁用文字
-_DISABLED_BORDER = "#E8E8E8"
-_HOVER_BORDER = "#D0D0D0"
-_METER_TRACK = "#E0E0E0"   # 电平表未点亮的格子
-_SCROLL_HANDLE = "#CCCCCC"
-_SCROLL_HANDLE_HOVER = "#B0B0B0"
+_CONTROL_BG = "#F1F3F5"
+_CONTROL_HOVER = "#E7EAEE"
+_CONTROL_PRESSED = "#DDE1E6"
+_DISABLED_BG = "#F1F3F5"   # 禁用底
+_DISABLED_FG = "#B6BCC4"   # 禁用文字
+_DISABLED_BORDER = "#E7E9EE"
+_HOVER_BORDER = "#CBD2DB"
+_METER_TRACK = "#E6E8EC"   # 电平表未点亮的格子
+_SCROLL_HANDLE = "#C7CDD4"
+_SCROLL_HANDLE_HOVER = "#A9B1BA"
 METER_TRACK = _METER_TRACK
 
 # ----------------------------------------------------------------------
@@ -127,6 +128,7 @@ _DARK_OVERRIDE = {
     "INK": "#E8E9EA",
     "MUTED": "#9AA0A4",
     "RULE": "#2A2E31",
+    "CARD_BORDER": "#232A2F",
     "BRAND": "#E85256",
     "BRAND_HOVER": "#F0666A",
     "BRAND_PRESSED": "#C93F44",
@@ -256,6 +258,8 @@ FS_HEADING = 15
 FS_BODY = 13
 FS_CAPTION = 12
 FS_DATA = 12
+#: 密码框隐藏态掩码圆点（●）用的小字号：12px 的圆点太醒目，收一档
+FS_MASK = 8
 
 # ----------------------------------------------------------------------
 # 圆角与间距
@@ -263,8 +267,12 @@ FS_DATA = 12
 # 控件变小后圆角也要跟着收，否则 6px 圆角配 31px 高的按钮会显得肥。
 # v1.2 起向手机端看齐：圆角加大一档（手机端按钮是 10~12dp），
 # 让"方盒子"变成"圆角块"，两端的视觉语言才是一套。
-R_CONTROL = 8
-R_PANEL = 10
+R_CONTROL = 10
+R_PANEL = 16
+#: 次级卡片：扁平、无投影，圆角小一档
+R_CARD = 12
+#: 主卡：每屏唯一一张，圆角更大 + 唯一一层投影
+R_CARD_HERO = 20
 
 SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, SP_7 = 4, 8, 12, 16, 24, 32, 48
 
@@ -276,7 +284,7 @@ GROUP_GAP = SP_5        # 分组之间 24
 # ----------------------------------------------------------------------
 # 140px 时单项只需要 80px，装得下但**比例太瘦**（140/1100 = 12.7%），
 # 看起来像一条细缝。加到 176（16%）才对得上常见侧栏的比例。
-NAV_WIDTH = 176
+NAV_WIDTH = 208
 NAV_ICON = 18
 
 # ----------------------------------------------------------------------
@@ -353,15 +361,25 @@ _QSS = Template("""
    ================================================================== */
 
 /* ---- 基础 ---- */
+/* 底色只铺在容器层（主窗口 / 栈）。不能给全局 QWidget 上底色：那样卡片内部
+   那些普通 QWidget 容器会各自刷一层底色，把白色卡片盖成灰的。 */
 QWidget {
-    background-color: $GROUND;
     color: $INK;
     font-family: $FONT_UI;
     font-size: ${FS_BODY}px;
 }
 
-QMainWindow, QWidget#centralWidget, QStackedWidget {
+/* 底色只给主窗口里的页面栈（#pageStack）铺。不能用裸的 QStackedWidget：
+   QTabWidget 内部也是一个 QStackedWidget，那样页签里的内容区会被刷成灰底，
+   把白色卡片/页面盖掉。 */
+QMainWindow, QWidget#centralWidget, QStackedWidget#pageStack {
     background-color: $GROUND;
+}
+
+/* 滚动区透明：页面底色由栈提供，滚动容器（视口／内容）不该再铺一层，
+   否则卡片白底之外的区域会被刷成别的颜色 */
+QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget {
+    background: transparent;
 }
 
 /* 标签／复选框自己不带底，否则在白色面板里会露出一块底色方块 */
@@ -370,19 +388,37 @@ QLabel, QCheckBox, QRadioButton, QGroupBox {
 }
 
 /* ---- 左侧导航 ---- */
-QListWidget#navList {
+/* 侧栏是白色面板，右侧一条细线过渡到内容区（v1.2.9 卡片化） */
+QWidget#sidebar {
     background-color: $PANEL;
-    border: none;
     border-right: 1px solid $RULE;
+}
+
+QListWidget#navList {
+    background: transparent;
+    border: none;
     outline: none;
-    padding: ${SP_3}px ${SP_3}px;
+    padding: ${SP_2}px ${SP_3}px;
 }
 
 QListWidget#navList::item {
-    padding: 8px ${SP_4}px;
+    padding: 10px ${SP_3}px;
     border: none;
     border-radius: ${R_CONTROL}px;
     color: $INK;
+}
+
+/* 侧栏顶部的品牌名与版本号 */
+QLabel#navBrand {
+    font-family: $FONT_DISPLAY;
+    font-size: 18px;
+    font-weight: 700;
+    color: $INK;
+}
+
+QLabel#navVersion {
+    font-size: ${FS_CAPTION}px;
+    color: $MUTED;
 }
 
 QListWidget#navList::item:hover {
@@ -555,6 +591,18 @@ QLineEdit:read-only {
     background-color: $DISABLED_BG;
 }
 
+/* 密码框（widgets/password_edit.PasswordEdit，objectName 都是 pwdEdit）：等宽字；
+   隐藏态掩码圆点用更小一档字号，免得 ● 太醒目。这里必须走 QSS + 动态属性而不是
+   setFont——QSS 的 font-size 会盖掉 setFont，只有属性变化后重新 polish 才能改字号。 */
+QLineEdit#pwdEdit {
+    font-family: $FONT_DATA;
+    font-size: ${FS_BODY}px;
+}
+
+QLineEdit#pwdEdit[masked="true"] {
+    font-size: ${FS_MASK}px;
+}
+
 QComboBox::drop-down {
     border: none;
     width: 26px;
@@ -601,11 +649,34 @@ QPlainTextEdit#logView {
     color: $INK;
 }
 
+/* ---- 进度条（下载更新用）---- */
+QProgressBar {
+    background-color: $METER_TRACK;
+    border: none;
+    border-radius: 4px;
+    min-height: 8px;
+    max-height: 8px;
+}
+
+QProgressBar::chunk {
+    background-color: $BRAND;
+    border-radius: 4px;
+}
+
 /* ---- 面板 ---- */
+/* 次级卡片：扁平、无投影，圆角小一档。绝大多数分组成它。 */
 QFrame#panel, QFrame#card, QFrame#cookieCard {
     background-color: $PANEL;
-    border: none;
-    border-radius: ${R_PANEL}px;
+    border: 1px solid $CARD_BORDER;
+    border-radius: ${R_CARD}px;
+}
+
+/* 主卡：每屏唯一一张，圆角更大，投影由 Card 在代码里加（QSS 没有 box-shadow）。
+   靠"一张有投影 + 其余扁平"把主次拉开，而不是每张都一样。 */
+QFrame#cardPrimary {
+    background-color: $PANEL;
+    border: 1px solid $CARD_BORDER;
+    border-radius: ${R_CARD_HERO}px;
 }
 
 /* 右栏：不是卡片，是一条竖线隔开的"旁注"（手机端没有卡片，桌面端也收掉） */
@@ -856,14 +927,20 @@ QScrollBar::add-page, QScrollBar::sub-page {
 /* ---- 菜单 ---- */
 QMenu {
     background-color: $PANEL;
-    border: 1px solid $RULE;
-    border-radius: ${R_CONTROL}px;
-    padding: ${SP_1}px;
+    border: 1px solid $CARD_BORDER;
+    border-radius: ${R_PANEL}px;
+    padding: ${SP_2}px;
 }
 
 QMenu::item {
     padding: 8px ${SP_5}px;
     border-radius: ${R_CONTROL}px;
+}
+
+/* 图标列：Qt 默认把菜单图标贴在行首，离文字远。padding-left 的一半会变成实际位移
+   （图标在图标列里居中），28px → 往文字方向挪 14px */
+QMenu::icon {
+    padding-left: 28px;
 }
 
 QMenu::item:selected {
@@ -954,7 +1031,7 @@ QCheckBox::indicator:focus {
 /* ---- 二维码框 ---- */
 QLabel#qrFrame {
     background: $PANEL;
-    border: none;
+    border: 1px solid $RULE;
     border-radius: ${R_PANEL}px;
 }
 
@@ -963,23 +1040,11 @@ QDialog {
     background-color: $PANEL;
 }
 
-/* 消息框：默认的 Fusion 样式在这里明显跟别处脱节，
-   背景、文字、按钮全部拉齐到本程序的尺寸和配色。 */
-QMessageBox {
-    background-color: $PANEL;
-    min-width: 380px;
-}
-
-QMessageBox QLabel {
+/* 无边框对话框（dialogs.FramelessDialog）：面板由 paintEvent 自绘——四周要留
+   一圈透明边给投影，所以这里不能用 QSS 铺满整个窗口，只把默认底色去掉。 */
+QDialog#framelessDialog {
     background: transparent;
-    color: $INK;
-    font-size: ${FS_BODY}px;
-    min-width: 300px;
-}
-
-QMessageBox QPushButton {
-    min-width: 80px;
-    padding: 6px 14px;
+    border: none;
 }
 
 /* ---- 工具提示 ---- */
@@ -1000,6 +1065,7 @@ def build_qss() -> str:
         assets_dir(), "chevron_dark.png" if _mode == "dark" else "chevron_light.png"))
     return _QSS.substitute(
         GROUND=GROUND, PANEL=PANEL, INK=INK, MUTED=MUTED, RULE=RULE,
+        CARD_BORDER=CARD_BORDER,
         BRAND=BRAND, BRAND_HOVER=BRAND_HOVER, BRAND_PRESSED=BRAND_PRESSED,
         BRAND_DISABLED=BRAND_DISABLED,
         BRAND_SOFT=BRAND_SOFT, BRAND_SOFT_HOVER=BRAND_SOFT_HOVER,
@@ -1010,12 +1076,15 @@ def build_qss() -> str:
         DISABLED_BORDER=_DISABLED_BORDER, HOVER_BORDER=_HOVER_BORDER,
         SCROLL_HANDLE=_SCROLL_HANDLE,
         SCROLL_HANDLE_HOVER=_SCROLL_HANDLE_HOVER,
+        METER_TRACK=_METER_TRACK,
         RUNNING_FILL=RUNNING_FILL, RUNNING_TEXT=RUNNING_TEXT,
         SUCCESS=SUCCESS, FAILED=FAILED,
         FONT_DISPLAY=FONT_DISPLAY, FONT_UI=FONT_UI, FONT_DATA=FONT_DATA,
         FS_BODY=FS_BODY, FS_TITLE=FS_TITLE, FS_DISPLAY=FS_DISPLAY,
         FS_HEADING=FS_HEADING, FS_CAPTION=FS_CAPTION, FS_DATA=FS_DATA,
+        FS_MASK=FS_MASK,
         R_CONTROL=R_CONTROL, R_PANEL=R_PANEL,
+        R_CARD=R_CARD, R_CARD_HERO=R_CARD_HERO,
         SP_1=SP_1, SP_2=SP_2, SP_3=SP_3, SP_4=SP_4, SP_5=SP_5, SP_6=SP_6,
         CHECK_PNG=_CHECK_PNG,
         CHEVRON_PNG=chevron,
@@ -1067,13 +1136,34 @@ def prepare_popup(widget) -> None:
     """让弹出菜单真正按样式表画圆角。
 
     Qt 的 QMenu 是独立顶层窗口，默认没有半透明背景：QSS 里写的 border-radius
-    会被系统的方形窗口裁掉。表现就是"别处都圆了，托盘右键菜单还是方的"。
-    开半透明背景 + 去掉系统投影，圆角才会按样式表裁出来。
+    会被系统的方形窗口裁掉。开半透明背景 + 去掉系统投影，圆角才会按样式表裁出来。
+    不再额外挂 QGraphicsDropShadowEffect：挂在复用的 QMenu 上会让 Windows 托盘
+    第二次右键时菜单显示不出来（见 v1.2.9 托盘菜单修复）。
     """
     try:
         widget.setAttribute(Qt.WA_TranslucentBackground, True)
         widget.setWindowFlags(widget.windowFlags() | Qt.FramelessWindowHint
                               | Qt.NoDropShadowWindowHint)
+    except Exception:
+        pass
+
+
+def apply_card_shadow(widget, *, blur: int = 28, dy: int = 6,
+                      alpha: int = 44) -> None:
+    """给卡片加一层柔和投影。
+
+    QSS 没有 box-shadow，只能靠 QGraphicsDropShadowEffect。投影会画在控件
+    矩形之外，所以卡片外面要留出布局边距（页面边距 / 卡片间距都留了）。
+    """
+    try:
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QGraphicsDropShadowEffect
+
+        effect = QGraphicsDropShadowEffect(widget)
+        effect.setBlurRadius(blur)
+        effect.setOffset(0, dy)
+        effect.setColor(QColor(0, 0, 0, alpha))
+        widget.setGraphicsEffect(effect)
     except Exception:
         pass
 

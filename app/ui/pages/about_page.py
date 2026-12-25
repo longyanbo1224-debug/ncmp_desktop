@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui import theme
+from app.ui.widgets.card import Card
 from app.version import GITHUB_REPO, RELEASES_URL, __version__
 
 APP_NAME = "ncmp desktop"
@@ -70,24 +71,28 @@ class AboutPage(QWidget):
                                   theme.PAGE_MARGIN, theme.PAGE_MARGIN)
         layout.setSpacing(0)
 
+        card = Card(emphasis="primary")
+        body = card.body
+        body.setSpacing(0)
+
         title = QLabel(APP_NAME)
         title.setObjectName("pageTitle")
-        layout.addWidget(title)
+        body.addWidget(title)
 
-        layout.addSpacing(theme.SP_2)
+        body.addSpacing(theme.SP_2)
 
         version = QLabel(f"版本 {__version__}")
         version.setObjectName("captionText")
         version.setOpenExternalLinks(True)
         version.setTextInteractionFlags(Qt.TextBrowserInteraction)
-        layout.addWidget(version)
+        body.addWidget(version)
 
         # 更新入口：默认隐藏，后台查到新版本才出现（见 set_update_available）
         self._update_label = QLabel("")
         self._update_label.setObjectName("captionText")
         self._update_label.setWordWrap(True)
         self._update_label.setVisible(False)
-        layout.addWidget(self._update_label)
+        body.addWidget(self._update_label)
 
         # 手动检查：自动检查有 24 小时节流，等不起时点这个（跳过节流）
         check_row = QHBoxLayout()
@@ -103,9 +108,9 @@ class AboutPage(QWidget):
         self._check_status.setObjectName("captionText")
         check_row.addWidget(self._check_status)
         check_row.addStretch(1)
-        layout.addLayout(check_row)
+        body.addLayout(check_row)
 
-        layout.addSpacing(theme.SP_6)
+        body.addSpacing(theme.SP_6)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(theme.SP_5)
@@ -136,16 +141,17 @@ class AboutPage(QWidget):
                 value_label.setTextInteractionFlags(Qt.TextBrowserInteraction)
             grid.addWidget(value_label, i, 1)
 
-        layout.addLayout(grid)
+        body.addLayout(grid)
 
-        layout.addSpacing(theme.SP_6)
+        body.addSpacing(theme.SP_6)
 
         desc = QLabel(APP_DESCRIPTION)
         desc.setObjectName("captionText")
         desc.setWordWrap(True)
         desc.setMaximumWidth(560)
-        layout.addWidget(desc)
+        body.addWidget(desc)
 
+        layout.addWidget(card)
         layout.addStretch(1)
 
     # ------------------------------------------------------------------

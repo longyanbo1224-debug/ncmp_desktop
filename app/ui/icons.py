@@ -94,13 +94,29 @@ ICON_RESULT_FAIL = "ph.x-circle"
 # ----------------------------------------------------------------------
 # 构造函数
 # ----------------------------------------------------------------------
+#: Phosphor 的字重后缀。手机端用的是 Material 的 ``Icons.Filled.*``（实心），
+#: 桌面端原来用 Phosphor 的 regular（空心线框），一粗一细对不上。统一改用
+#: ``-fill`` 实心字重，两端的图标才是一套。
+_STYLE_SUFFIXES = ("-fill", "-bold", "-light", "-thin", "-duotone", "-regular")
+
+
+def _fill_name(name: str) -> str:
+    """把 Phosphor 基础名转成实心字重；已带字重后缀的名字原样返回。"""
+    if not name.startswith("ph."):
+        return name
+    if name.endswith(_STYLE_SUFFIXES):
+        return name
+    return name + "-fill"
+
+
 def _icon(name: str, color: str = DEFAULT_COLOR) -> QIcon:
     """按图标名 + 颜色构造 QIcon；名字不存在时降级到一个安全图标。"""
+    name = _fill_name(name)
     try:
         return qta.icon(name, color=color)
     except Exception:
         try:
-            return qta.icon("ph.circle", color=color)
+            return qta.icon("ph.circle-fill", color=color)
         except Exception:
             return QIcon()
 

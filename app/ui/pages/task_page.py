@@ -17,7 +17,7 @@ from typing import Optional, Tuple
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QSplitter, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -27,8 +27,9 @@ from app.track_log import (
     STATE_FAILED, STATE_SKIPPED, STATE_SUBMITTED, TrackLog, clean_score,
 )
 from core.quota_state import QuotaState
-from app.ui import theme
+from app.ui import dialogs, theme
 from app.ui.icons import ICON_RUN, op_icon
+from app.ui.widgets.card import Card
 from app.ui.widgets.log_view import GuiLogHandler, LogView
 from app.ui.widgets.meter import LevelMeter
 from app.ui.widgets.step_list import StepList
@@ -121,7 +122,11 @@ class TaskPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(theme.PAGE_MARGIN, theme.PAGE_MARGIN,
                                  theme.PAGE_MARGIN, theme.PAGE_MARGIN)
-        outer.setSpacing(theme.SP_3)
+        outer.setSpacing(theme.SP_4)
+
+        # ---- 卡片 1：页头 + 状态 + 电平表 + 工具条 ----
+        hero = Card()
+        hero.body.setSpacing(theme.SP_3)
 
         # ---- 页头：日期 + 今日计数 ----
         header = QHBoxLayout()
@@ -133,13 +138,13 @@ class TaskPage(QWidget):
         self._today_label = QLabel("今日 0/0")
         self._today_label.setObjectName("dataTextMuted")
         header.addWidget(self._today_label)
-        outer.addLayout(header)
+        hero.body.addLayout(header)
 
         # ---- 一句状态陈述：这一行是页面的"话"，其余都是它的注脚 ----
         self._status_label = QLabel("待执行")
         self._status_label.setObjectName("subtitle")
         self._status_label.setWordWrap(True)
-        outer.addWidget(self._status_label)
+        hero.body.addWidget(self._status_label)
 
         # ---- 电平表：保留，但收成一条细带，不再是主角 ----
         meter_row = QHBoxLayout()
@@ -151,7 +156,7 @@ class TaskPage(QWidget):
         self._percent_label.setFixedWidth(40)
         self._percent_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         meter_row.addWidget(self._percent_label)
-        outer.addLayout(meter_row)
+        hero.body.addLayout(meter_row)
 
         # ---- 工具条：执行按钮在右，详情开关在左 ----
         actions = QHBoxLayout()
@@ -198,13 +203,17 @@ class TaskPage(QWidget):
         actions.addWidget(self._cancel_btn)
         actions.addWidget(self._cloud_btn)
         actions.addWidget(self._run_btn)
-        outer.addLayout(actions)
+        hero.body.addLayout(actions)
+        outer.addWidget(hero)
 
-        # ---- 主体：曲目表 + 右栏账本摘要 ----
+        # ---- 主体：曲目表 + 右栏账本摘要（两张卡片）----
         body = QHBoxLayout()
         body.setSpacing(theme.SP_4)
+        track_card = Card(emphasis="primary",
+                          margins=(theme.SP_3, theme.SP_3, theme.SP_3, theme.SP_3))
         self._track_list = TrackList()
-        body.addWidget(self._track_list, 1)
+        track_card.body.addWidget(self._track_list)
+        body.addWidget(track_card, 1)
         body.addWidget(self._build_rail())
         outer.addLayout(body, 1)
 
@@ -224,12 +233,10 @@ class TaskPage(QWidget):
 
     def _build_rail(self) -> QWidget:
         """右栏账本摘要：今日进度、批注数、最近一次运行。"""
-        rail = QFrame()
-        rail.setObjectName("rail")
+        rail = Card(margins=(theme.SP_4, theme.SP_4, theme.SP_4, theme.SP_4),
+                    spacing=theme.SP_2)
         rail.setFixedWidth(_RAIL_WIDTH)
-        lay = QVBoxLayout(rail)
-        lay.setContentsMargins(theme.SP_4, theme.SP_4, theme.SP_4, theme.SP_4)
-        lay.setSpacing(theme.SP_2)
+        lay = rail.body
 
         self._rail_today = QLabel("今日")
         self._rail_today.setObjectName("sectionHeading")
@@ -483,12 +490,11 @@ class TaskPage(QWidget):
             works = pending or all_works
             all_done = not pending and bool(all_works)
         except Exception as error:
-            QMessageBox.warning(self, "策略预演", f"拉取今日歌单失败：{error}")
+            dialogs.warn(self, "策略预演", f"拉取今日歌单失败：{error}")
             return
 
         if not works:
-            QMessageBox.information(
-                self, "策略预演", "今天没有可评的曲子，暂时没有可预演的内容。")
+            dialogs.info(self, "策略预演", "今天没有可评的曲子，暂时没有可预演的内容。")
             return
 
         try:
@@ -505,7 +511,7 @@ class TaskPage(QWidget):
             lines.append(f"· {label}：{scoring.describe(counts)}{mark}")
         lines.append("")
         lines.append("只是预演，没有提交任何东西。要改策略请到设置页。")
-        QMessageBox.information(self, "策略预演", "\n".join(lines))
+        dialogs.info(self, "策略预演", "\n".join(lines))
 
     # ------------------------------------------------------------------
     # D4：导出今日内页

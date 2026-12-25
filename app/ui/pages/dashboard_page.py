@@ -8,11 +8,11 @@
 所以这句话是页面上唯一的展示级元素，其余全部安静。
 """
 from datetime import datetime
-from typing import List, Optional
+from typing import Optional
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from app.app_config import AppConfig
@@ -20,6 +20,7 @@ from app.cookie_store import CookieStore
 from app.task_history import TaskHistory
 from app.ui import theme
 from app.ui.icons import ICON_LOGIN, ICON_RUN, op_icon, result_icon, step_icon
+from app.ui.widgets.card import Card
 from app.ui.widgets.streak_grid import StreakGrid
 
 # 三态常量（UNCONFIGURED 无 Cookie / VALID 有效 / EXPIRED 失效）
@@ -82,35 +83,33 @@ class DashboardPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(theme.PAGE_MARGIN, theme.PAGE_MARGIN,
                                  theme.PAGE_MARGIN, theme.PAGE_MARGIN)
-        outer.setSpacing(0)
+        outer.setSpacing(theme.SP_4)
 
         # 今天是几号——这句话定义了下面"今天"的含义，所以它值得占一行
         self._today_label = QLabel("")
         self._today_label.setObjectName("captionText")
         outer.addWidget(self._today_label)
 
-        outer.addSpacing(theme.SP_5)
+        # ---- 卡片 1：今天的状况（主角那一句 + 动作）----
+        hero = Card(emphasis="primary")
+        hero.body.setSpacing(theme.SP_3)
 
         # 顶部提示条（默认隐藏）
         self._toast = QLabel("")
         self._toast.setObjectName("toast")
         self._toast.setVisible(False)
-        outer.addWidget(self._toast)
+        hero.body.addWidget(self._toast)
 
         # ---- 主角：一句话 ----
         self._statement = QLabel("")
         self._statement.setObjectName("displayStatement")
         self._statement.setWordWrap(True)
-        outer.addWidget(self._statement)
-
-        outer.addSpacing(theme.SP_2)
+        hero.body.addWidget(self._statement)
 
         self._detail = QLabel("")
         self._detail.setObjectName("captionText")
         self._detail.setWordWrap(True)
-        outer.addWidget(self._detail)
-
-        outer.addSpacing(theme.SP_5)
+        hero.body.addWidget(self._detail)
 
         # ---- 动作行：主按钮在左，定时信息在右 ----
         action_row = QHBoxLayout()
@@ -129,40 +128,32 @@ class DashboardPage(QWidget):
         self._schedule_label.setObjectName("captionText")
         action_row.addWidget(self._schedule_label)
 
-        outer.addLayout(action_row)
+        hero.body.addLayout(action_row)
+        outer.addWidget(hero)
 
-        outer.addSpacing(theme.SP_6)
-
-        # ---- 分隔线 ----
-        rule = QFrame()
-        rule.setObjectName("rule")
-        outer.addWidget(rule)
-
-        outer.addSpacing(theme.SP_5)
-
-        # ---- 打卡记录：一年格子图 ----
+        # ---- 卡片 2：打卡记录（一年格子图）----
+        grid_card = Card()
         # 图回答"我坚持得怎么样"，表回答"上次到底怎么回事"，两者职责不同
         grid_heading = QLabel("打卡记录")
         grid_heading.setObjectName("sectionHeading")
-        outer.addWidget(grid_heading)
-
-        outer.addSpacing(theme.SP_3)
+        grid_card.body.addWidget(grid_heading)
 
         self._grid = StreakGrid()
-        outer.addWidget(self._grid, 0, Qt.AlignLeft)
+        grid_card.body.addWidget(self._grid, 0, Qt.AlignLeft)
+        outer.addWidget(grid_card)
 
-        outer.addSpacing(theme.SP_5)
-
-        # ---- 最近几次：明细表 ----
+        # ---- 卡片 3：最近几次（明细表）----
+        ledger_card = Card()
         ledger_heading = QLabel("最近几次")
         ledger_heading.setObjectName("sectionHeading")
-        outer.addWidget(ledger_heading)
+        ledger_card.body.addWidget(ledger_heading)
 
-        outer.addSpacing(theme.SP_3)
-
-        self._ledger = QVBoxLayout()
+        ledger_host = QWidget()
+        self._ledger = QVBoxLayout(ledger_host)
+        self._ledger.setContentsMargins(0, 0, 0, 0)
         self._ledger.setSpacing(0)
-        outer.addLayout(self._ledger)
+        ledger_card.body.addWidget(ledger_host)
+        outer.addWidget(ledger_card)
 
         outer.addStretch(1)
 

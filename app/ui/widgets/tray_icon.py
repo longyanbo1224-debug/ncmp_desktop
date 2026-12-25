@@ -9,7 +9,7 @@ from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from app.ui.icons import (
-    ICON_ABOUT, create_app_icon, ICON_EYE, ICON_QUIT, ICON_REFRESH, ICON_RUN,
+    ICON_ABOUT, create_app_icon, ICON_QUIT, ICON_REFRESH, ICON_RUN,
     ICON_SHOW_MAIN, COLOR_PRIMARY, op_icon,
 )
 

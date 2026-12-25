@@ -10,38 +10,43 @@ closeEvent 拦截：按 ``AppConfig.close_action`` 决定直接关或最小化�
   云端完成由 TaskPage.cloud_finished_sig → _on_schedule_cloud_finished 通知。
 """
 import math
+import os
 import random
 import sys
+import tempfile
 from datetime import datetime, timedelta
 from typing import Optional, Tuple
 
 from PySide6.QtCore import QSize, QTimer, Qt
-from PySide6.QtGui import QCloseEvent, QIcon
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+    QApplication, QCheckBox, QHBoxLayout, QLabel, QListWidget,
+    QListWidgetItem, QMainWindow, QPushButton,
     QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
+from app import updater
 from app.app_config import AppConfig
 from app.cookie_store import CookieStore
 from app.notify.desktop_notify import DesktopNotify
 from app.ui import dialogs, theme
 from app.ui.icons import create_app_icon, nav_icon
-from app.update_check import UpdateChecker, open_releases_page
-from app.version import __version__
 from app.ui.pages.about_page import AboutPage
 from app.ui.pages.dashboard_page import DashboardPage
+from app.ui.pages.ledger_page import LedgerPage
 from app.ui.pages.login_page import LoginPage
 from app.ui.pages.settings_page import SettingsPage
-from app.ui.pages.ledger_page import LedgerPage
 from app.ui.pages.task_page import TaskPage
 from app.ui.widgets.log_view import GuiLogHandler
 from app.ui.widgets.tray_icon import TrayIcon
+from app.ui.widgets.update_progress import UpdateProgressDialog
 from app.ui.widgets.wheel_guard import WheelGuard
-from core.utils.logger import Logger
+from app.update_check import UpdateChecker, open_releases_page
+from app.version import __version__
 from app.workers.task_worker import TaskWorker
+from app.workers.update_download_worker import UpdateDownloadWorker
 from app.workers.validate_worker import ValidateWorker
+from core.utils.logger import Logger
 
 
 class MainWindow(QMainWindow):
@@ -58,6 +63,9 @@ class MainWindow(QMainWindow):
         self._center_on_screen()
 
         self._log_handler: Optional[GuiLogHandler] = None
+        # 自更新下载线程与进度弹窗（用的时候才建，平时是 None）
+        self._update_download_worker = None
+        self._update_progress_dialog = None
         # 是否已排定一次延迟启动的定时任务。补跑要靠它判断
         # "延迟窗口里已经有任务在排队了，别再触发一次"。
         self._pending_run = False
@@ -84,10 +92,28 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # 左侧导航
+        # 左侧侧栏：品牌头 + 导航列表（v1.2.9 卡片化改版）
+        sidebar = QWidget()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(theme.NAV_WIDTH)
+        side_lay = QVBoxLayout(sidebar)
+        side_lay.setContentsMargins(0, 0, 0, 0)
+        side_lay.setSpacing(0)
+
+        brand = QWidget()
+        brand_lay = QVBoxLayout(brand)
+        brand_lay.setContentsMargins(theme.SP_5, theme.SP_5, theme.SP_4, theme.SP_3)
+        brand_lay.setSpacing(2)
+        brand_name = QLabel("ncmp desktop")
+        brand_name.setObjectName("navBrand")
+        brand_ver = QLabel(f"v{__version__}")
+        brand_ver.setObjectName("navVersion")
+        brand_lay.addWidget(brand_name)
+        brand_lay.addWidget(brand_ver)
+        side_lay.addWidget(brand)
+
         self._nav = QListWidget()
         self._nav.setObjectName("navList")
-        self._nav.setFixedWidth(theme.NAV_WIDTH)
         self._nav.setIconSize(QSize(theme.NAV_ICON, theme.NAV_ICON))
         self._nav.setSpacing(2)
         self._nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -98,10 +124,13 @@ class MainWindow(QMainWindow):
             self._nav.addItem(item)
         self._nav.setCurrentRow(0)
         self._nav.currentRowChanged.connect(self._on_nav_changed)
-        layout.addWidget(self._nav)
+        side_lay.addWidget(self._nav, 1)
+
+        layout.addWidget(sidebar)
 
         # 右侧内容
         self._stack = QStackedWidget()
+        self._stack.setObjectName("pageStack")
         self._dashboard = DashboardPage()
         self._login = LoginPage()
         self._task = TaskPage()
@@ -629,8 +658,9 @@ class MainWindow(QMainWindow):
     def _on_update_checked(self, has_update: bool, version: str, url: str) -> None:
         """后台查到新版本：托盘提示 + 关于页入口，窗口可见时再弹一次窗。
 
-        只提示、不下载、不替换——这个 exe 没有代码签名，
-        自动替换等于开了一条"可执行文件可被中间人替换"的通道。
+        没有静默自动更新——这个 exe 没有代码签名（见 app/update_check.py）。
+        打包的 exe 版可以在弹窗里点「下载并安装」一键替换并重启；源码运行时
+        没有可替换的安装目录，退回打开下载页。
         同一版本只弹一次：提示过的版本记在 AppConfig 里。
         """
         if not has_update:
@@ -649,22 +679,90 @@ class MainWindow(QMainWindow):
                 return
         except Exception:
             pass
-        box = QMessageBox(self)
-        box.setWindowTitle("发现新版本")
-        box.setText(f"ncmp desktop 有新版本 {version}")
-        box.setInformativeText(
-            f"当前版本 v{__version__}。更新需要手动下载替换，不会自动修改本机文件。")
-        download = box.addButton("打开下载页", QMessageBox.AcceptRole)
-        box.addButton("以后再说", QMessageBox.RejectRole)
-        box.exec()
-        if box.clickedButton() is download:
-            open_releases_page(url)
+        if not updater.is_frozen():
+            # 源码运行没有可替换的安装目录，退回打开下载页
+            if dialogs.confirm(
+                    self, "发现新版本",
+                    f"ncmp desktop 有新版本 {version}（当前 v{__version__}）。\n"
+                    "当前不是打包的 exe 版本，无法自动安装，请在下载页手动更新。",
+                    yes="打开下载页", no="以后再说", default_no=False):
+                open_releases_page(url)
+        elif dialogs.confirm(
+                self, "发现新版本",
+                f"ncmp desktop 有新版本 {version}（当前 v{__version__}）。\n"
+                "点「下载并安装」会自动下载新包、替换当前版本并重启。",
+                yes="下载并安装", no="以后再说", default_no=False):
+            self._start_update(version)
         try:
             cfg = AppConfig()
             cfg.set("last_update_prompt", str(version))
             cfg.save()
         except Exception:
             pass
+
+    # ------------------------------------------------------------------
+    # 自更新：下载安装包 → 替换旧目录 → 重启
+    # ------------------------------------------------------------------
+    def _start_update(self, version: str) -> None:
+        """用户点了「下载并安装」：后台下载安装包并显示进度。"""
+        url = updater.desktop_asset_url(version)
+        dest = os.path.join(tempfile.gettempdir(), updater.DESKTOP_ASSET_NAME)
+        dialog = UpdateProgressDialog(self, version)
+        self._update_progress_dialog = dialog
+        worker = UpdateDownloadWorker(url, dest, self)
+        self._update_download_worker = worker
+        worker.progress.connect(dialog.set_progress)
+        worker.done.connect(self._on_update_downloaded)
+        worker.failed.connect(self._on_update_download_failed)
+        dialog.cancelled.connect(self._on_update_cancel)
+        dialog.show()
+        worker.start()
+
+    def _close_update_progress(self) -> None:
+        dlg = getattr(self, "_update_progress_dialog", None)
+        if dlg is not None:
+            try:
+                dlg.reject()
+            except Exception:
+                pass
+        self._update_progress_dialog = None
+
+    def _on_update_cancel(self) -> None:
+        worker = getattr(self, "_update_download_worker", None)
+        if worker is not None:
+            worker.cancel()
+        self._update_progress_dialog = None
+
+    def _on_update_download_failed(self, msg: str) -> None:
+        self._close_update_progress()
+        self._update_download_worker = None
+        dialogs.error(
+            self, "更新失败",
+            f"下载安装包失败：{msg}\n"
+            "可以在「关于」页打开下载页手动下载替换。")
+
+    def _on_update_downloaded(self, path: str) -> None:
+        worker = self._update_download_worker
+        self._close_update_progress()
+        self._update_download_worker = None
+        if not updater.validate_package(path):
+            dialogs.error(
+                self, "更新失败",
+                "下载的安装包不完整（里面没有 ncmp desktop.exe），请重试或到下载页手动下载。")
+            return
+        if not updater.launch_installer(path):
+            dialogs.error(
+                self, "更新失败",
+                "无法启动安装脚本，请到下载页手动下载替换。")
+            return
+        # 等下载线程彻底退出，免得退出应用时 QThread 还活着
+        if worker is not None:
+            try:
+                worker.wait(3000)
+            except Exception:
+                pass
+        # 退出让安装脚本替换目录，替换完它会拉起新版
+        self.quit_app()
 
     def _on_schedule_cloud_finished(self, ok: bool, msg: str) -> None:
         """云端 worker 完成 → 托盘通知（定时 + 手动都走这条）。"""
@@ -733,14 +831,24 @@ class MainWindow(QMainWindow):
           - ("close" | "minimize", remember_bool)：用户点了某个按钮
           - (None, remember_bool)：用户取消（Esc/关闭窗口）
         """
-        dlg = QDialog(self)
-        dlg.setObjectName("closeConfirm")
+        dlg = dialogs.FramelessDialog(self)
         dlg.setWindowTitle("关闭确认")
         dlg.setModal(True)
 
         root = QVBoxLayout(dlg)
         root.setSpacing(theme.SP_3)
-        root.setContentsMargins(theme.SP_5, theme.SP_5, theme.SP_5, theme.SP_4)
+        root.setContentsMargins(
+            theme.SP_5 + dialogs.SHADOW_MARGIN, theme.SP_5 + dialogs.SHADOW_MARGIN,
+            theme.SP_5 + dialogs.SHADOW_MARGIN, theme.SP_4 + dialogs.SHADOW_MARGIN)
+
+        head = QHBoxLayout()
+        head.setSpacing(theme.SP_2)
+        heading = QLabel("关闭确认", dlg)
+        heading.setObjectName("sectionHeading")
+        heading.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        head.addWidget(heading, 1)
+        head.addWidget(dlg.close_button(), 0, Qt.AlignVCenter)
+        root.addLayout(head)
 
         caption = QLabel(
             "要直接关闭程序，还是最小化到系统托盘后台运行？", dlg)
@@ -770,12 +878,6 @@ class MainWindow(QMainWindow):
 
         btn_close.clicked.connect(lambda: _choose("close"))
         btn_minimize.clicked.connect(lambda: _choose("minimize"))
-
-        # 居中到父窗口
-        dlg.adjustSize()
-        center = self.geometry().center()
-        dlg.move(center.x() - dlg.width() // 2,
-                 center.y() - dlg.height() // 2)
 
         dlg.exec()
         return result["action"], remember_box.isChecked()
