@@ -101,7 +101,7 @@ ncmp 可以帮你自动完成网易云音乐「音乐合伙人」的每日评分
 2. 解压到任意文件夹（**不要只拿出 exe**，`_internal` 文件夹要一起保留）
 3. 双击 `ncmp desktop.exe`
 
-> 新版 zip 约 84 MB，`_internal` 里应只有 `python312.dll`。如果只有约 72 MB、带 `python311.dll`，说明下载到了旧包。
+> 新版 zip 约 70 MB，`_internal` 里只应有 `python312.dll`。带 `python311.dll` 的（约 84 MB）是 1.2.7 及更早的旧包，要重新下载。
 
 > 升级旧版本时：从 v1.2.9 起，查到新版可以直接在弹窗里点「下载并安装」，自动替换并重启。也可以手动升级——先退出程序（托盘里也要退出），**删除整个旧的 `ncmp desktop` 文件夹**再解压新包。直接覆盖会留下旧版运行库，可能启动就报错。配置保存在用户目录，删除文件夹不会丢。
 
@@ -228,8 +228,8 @@ Cookie 大约 2 周过期。程序会在后台定时检查，失效时会通知�
 
 ### 升级后启动报 SyntaxError（invalid decimal literal）？
 
-先确认拿到的是新版包：新版桌面端 zip 约 84 MB，`_internal` 里只有 `python312.dll`；
-旧包约 72 MB，带 `python311.dll`。如果是旧包，删掉重新下载 `ncmp.desktop.zip`。
+先确认拿到的是新版包：新版桌面端 zip 约 70 MB，`_internal` 里只有 `python312.dll`；
+旧包（1.2.7 及更早）约 84 MB，带 `python311.dll`。如果是旧包，删掉重新下载 `ncmp.desktop.zip`。
 
 如果确认是新包还是报错：退出程序（含托盘），删除整个 `ncmp desktop` 文件夹，
 再重新解压。配置在用户目录，不会丢。
