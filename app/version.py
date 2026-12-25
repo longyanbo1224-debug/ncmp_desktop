@@ -14,6 +14,15 @@ API_LATEST_RELEASE = f"https://api.github.com/repos/{GITHUB_REPO}/releases/lates
 WEB_LATEST_RELEASE = f"https://github.com/{GITHUB_REPO}/releases/latest"
 RELEASES_LIST_URL = f"https://github.com/{GITHUB_REPO}/releases"
 
+#: GitHub 国内镜像代理。给用户点的「下载页」走它，github.com 国内直连常常打不开。
+MIRROR_PROXY = "https://github.akams.cn/?url="
+
+
+def mirror_url(url: str) -> str:
+    """把 github.com 的地址套上国内镜像入口（整串百分号编码，跟镜像的格式一致）。"""
+    from urllib.parse import quote
+    return MIRROR_PROXY + quote(str(url), safe="")
+
 
 def parse_version(text: str) -> tuple:
     """把 "v1.2.3" / "1.2.3" 解析成 (1, 2, 3)；解析不出来返回空元组。

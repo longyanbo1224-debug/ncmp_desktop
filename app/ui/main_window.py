@@ -661,7 +661,8 @@ class MainWindow(QMainWindow):
         没有静默自动更新——这个 exe 没有代码签名（见 app/update_check.py）。
         打包的 exe 版可以在弹窗里点「下载并安装」一键替换并重启；源码运行时
         没有可替换的安装目录，退回打开下载页。
-        同一版本只弹一次：提示过的版本记在 AppConfig 里。
+        同一版本只**自动**弹一次（提示过的版本记在 AppConfig 里）；用户在关于页
+        手动点「检查更新」时不受这个限制，点了就要把结果说出来。
         """
         if not has_update:
             return
@@ -674,11 +675,12 @@ class MainWindow(QMainWindow):
         self._about.set_check_status(f"发现新版本 {version}")
         if not self.isVisible():
             return
-        try:
-            if str(AppConfig().get("last_update_prompt", "") or "") == str(version):
-                return
-        except Exception:
-            pass
+        if not self._is_manual_update_check():
+            try:
+                if str(AppConfig().get("last_update_prompt", "") or "") == str(version):
+                    return
+            except Exception:
+                pass
         if not updater.is_frozen():
             # 源码运行没有可替换的安装目录，退回打开下载页
             if dialogs.confirm(

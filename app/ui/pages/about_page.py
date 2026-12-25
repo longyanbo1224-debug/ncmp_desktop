@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
 
 from app.ui import theme
 from app.ui.widgets.card import Card
-from app.version import GITHUB_REPO, RELEASES_URL, __version__
+from app.version import (
+    GITHUB_REPO, RELEASES_LIST_URL, RELEASES_URL, __version__, mirror_url,
+)
 
 APP_NAME = "ncmp desktop"
 APP_DESCRIPTION = (
@@ -36,10 +38,7 @@ REFERENCE_LABEL = "3899/ncmm"
 LICENSE = "MIT License"
 
 #: 「更新与下载」直达国内镜像的 releases 取链页（少一步手动粘贴仓库地址）
-MIRROR_RELEASES_URL = (
-    "https://github.akams.cn/?url=https%3A%2F%2Fgithub.com%2F"
-    "longyanbo1224-debug%2Fncmp_desktop%2Freleases"
-)
+MIRROR_RELEASES_URL = mirror_url(RELEASES_LIST_URL)
 
 
 def _link(url: str, label: str) -> str:
@@ -161,9 +160,9 @@ class AboutPage(QWidget):
         """后台查到新版本时调用，在版本号下方留一条常驻入口。
 
         只给链接，不下载、不替换——这个 exe 没有代码签名，
-        程序自己没法验证更新包有没有被篡改。
+        程序自己没法验证更新包有没有被篡改。链接走国内镜像入口。
         """
-        target = url or RELEASES_URL
+        target = mirror_url(url or RELEASES_URL)
         self._update_label.setText(
             f"有新版本 {version} 可用　{_link(target, '打开下载页')}")
         self._update_label.setOpenExternalLinks(True)

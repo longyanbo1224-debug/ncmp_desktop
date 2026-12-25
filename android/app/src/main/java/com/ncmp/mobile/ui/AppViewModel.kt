@@ -155,8 +155,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (result.reachable) store.lastUpdateCheck = now
                 val info = result.info
                 when {
-                    info != null && info.version != store.lastUpdatePrompt -> updateInfo = info
-                    // 手动触发时把结果说清楚，别再静默
+                    // 有新版：手动检查（点了「检查更新」）就一定要给出提示，哪怕这个版本
+                    // 已经弹过一次；只有启动时的自动检查才按「同一版本只提醒一次」节流。
+                    // 以前这里忽略了「已经提示过」的情况，会落进最后那条 else，
+                    // 把「发现新版本」显示成「已是最新版本（当前 1.2.8）」。
+                    info != null ->
+                        if (force || info.version != store.lastUpdatePrompt) updateInfo = info
+                    // 手动触发时把「没新版 / 连不上」说清楚，别再静默
                     !force -> Unit
                     !result.reachable -> updateHint = "连不上更新服务器，稍后再试"
                     else -> updateHint = "已是最新版本（当前 ${current.removePrefix("v")}）"

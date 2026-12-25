@@ -24,6 +24,7 @@ from app.version import (
     RELEASES_URL,
     WEB_LATEST_RELEASE,
     is_newer,
+    mirror_url,
 )
 
 logger = logging.getLogger(__name__)
@@ -155,10 +156,14 @@ class UpdateChecker(QThread):
 
 
 def open_releases_page(url: str = RELEASES_URL) -> None:
-    """用系统浏览器打开下载页。"""
+    """用系统浏览器打开下载页。
+
+    走国内镜像入口（``version.mirror_url``）：github.com 国内直连常常打不开，
+    用户点了「打开下载页」却卡在打不开的页面上，等于更新这条路走不通。
+    """
     try:
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        QDesktopServices.openUrl(QUrl(url or RELEASES_URL))
+        QDesktopServices.openUrl(QUrl(mirror_url(url or RELEASES_URL)))
     except Exception as e:
         logger.warning("打开下载页失败: %s", e)

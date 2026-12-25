@@ -5,8 +5,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.net.URLEncoder
 
-/** 新版本信息：版本号（如 v1.2.8）与下载页。 */
+/** 新版本信息：版本号（如 v1.2.8）与下载页（已套国内镜像入口）。 */
 data class UpdateInfo(val version: String, val url: String)
 
 /**
@@ -35,7 +36,14 @@ object UpdateChecker {
         "https://github.com/longyanbo1224-debug/ncmp_desktop/releases/latest"
     private const val RELEASES_URL =
         "https://github.com/longyanbo1224-debug/ncmp_desktop/releases"
+
+    /** GitHub 国内镜像代理；给用户点的下载页都套它，github.com 国内常常打不开。 */
+    private const val MIRROR_PROXY = "https://github.akams.cn/?url="
     private val client = OkHttpClient()
+
+    /** 把 github.com 地址套上镜像入口（整串百分号编码，跟镜像的格式一致）。 */
+    private fun mirror(url: String): String =
+        MIRROR_PROXY + URLEncoder.encode(url, "UTF-8")
 
     suspend fun check(current: String): UpdateCheckResult = withContext(Dispatchers.IO) {
         fetchFromApi(current)?.let { return@withContext it }
@@ -56,7 +64,10 @@ object UpdateChecker {
             val tag = data.optString("tag_name").trim()
             if (tag.isEmpty()) return@use null
             val url = data.optString("html_url").ifBlank { RELEASES_URL }
-            UpdateCheckResult(reachable = true, info = if (isNewer(tag, current)) UpdateInfo(tag, url) else null)
+            UpdateCheckResult(
+                reachable = true,
+                info = if (isNewer(tag, current)) UpdateInfo(tag, mirror(url)) else null,
+            )
         }
     } catch (_: Exception) {
         null
@@ -82,7 +93,8 @@ object UpdateChecker {
             if (!tag.startsWith("v", ignoreCase = true)) return@use null
             UpdateCheckResult(
                 reachable = true,
-                info = if (isNewer(tag, current)) UpdateInfo(tag, "$RELEASES_URL/tag/$tag") else null,
+                info = if (isNewer(tag, current))
+                    UpdateInfo(tag, mirror("$RELEASES_URL/tag/$tag")) else null,
             )
         }
     } catch (_: Exception) {
