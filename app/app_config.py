@@ -85,6 +85,11 @@ class AppConfig:
         "notify_on_task_done": True,
         "notify_on_cookie_expired": True,
         "notify_on_schedule": True,
+        # 更新提醒：上次弹过的版本号、上次检查时间（ISO 字符串，空=没查过）。
+        # 必须列在这里——set()/load() 只认 DEFAULTS 里的 key，漏了就会静默丢弃，
+        # 于是"同一版本只提醒一次"和 24 小时节流都失效，每次点检查更新都弹窗。
+        "last_update_prompt": "",
+        "last_update_check": "",
     }
 
     def __init__(self, path: str | None = None) -> None:

@@ -8,10 +8,16 @@
 """
 from __future__ import annotations
 
+import os
+import tempfile
+import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from app import update_check
+from app.app_config import AppConfig
+from app.ui import main_window
 from app.update_check import CheckResult, UpdateChecker, fetch_latest
 from app.version import is_newer, parse_version
 
@@ -154,6 +160,88 @@ class VersionCompareTest(unittest.TestCase):
     def test_unparsable_is_never_newer(self):
         self.assertFalse(is_newer("latest", "1.2.8"))
         self.assertFalse(is_newer("", "1.2.8"))
+
+
+class PromptPersistenceTest(unittest.TestCase):
+    """更新提醒的两个 key 必须真的落盘。
+
+    这是 v1.2.8 的漏项：AppConfig.set()/load() 只认 DEFAULTS 里的 key，
+    key 不在表里就被静默丢弃——"同一版本只提醒一次"和 24 小时节流一起失效，
+    表现就是每次点「检查更新」都会弹窗。
+    """
+
+    def test_prompt_keys_survive_reload(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "config.json")
+            cfg = AppConfig(path=path)
+            cfg.set("last_update_prompt", "v1.2.9")
+            cfg.set("last_update_check", "2026-01-01T00:00:00")
+            self.assertTrue(cfg.save())
+
+            again = AppConfig(path=path)
+            self.assertEqual(again.get("last_update_prompt"), "v1.2.9")
+            self.assertEqual(again.get("last_update_check"), "2026-01-01T00:00:00")
+
+    def test_mark_checked_throttles_next_auto_check(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch("app.app_config._default_config_path",
+                           return_value=Path(d) / "config.json"):
+            self.assertTrue(update_check._should_check(), "没查过就该查")
+            update_check._mark_checked()
+            self.assertFalse(update_check._should_check(), "刚查过应被 24 小时节流挡住")
+
+
+class PopupGuardTest(unittest.TestCase):
+    """「同一版本只自动提醒一次」只能挡自动检查，不能挡手动点的那一下。
+
+    1.2.8 里这两个键写不进配置文件，所以两道判断从来没生效过——用户看到的现象
+    是「每次点检查更新都弹窗」。修好持久化之后，必须保证手动点仍然每次都弹。
+    """
+
+    class _About:
+        def set_update_available(self, *a):
+            pass
+
+        def set_check_status(self, s):
+            pass
+
+    class _Notify:
+        def notify(self, *a):
+            pass
+
+    class _Window:
+        _is_manual_update_check = main_window.MainWindow._is_manual_update_check
+
+        def __init__(self, force):
+            self._about = PopupGuardTest._About()
+            self._notify = PopupGuardTest._Notify()
+            self._update_checker = types.SimpleNamespace(_force=force)
+            self._start_update = lambda v: None
+
+        def isVisible(self):
+            return True
+
+    def _popped(self, force, prompted_version):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "config.json"
+            cfg = AppConfig(path=path)
+            cfg.set("last_update_prompt", prompted_version)
+            cfg.save()
+            with mock.patch("app.app_config._default_config_path", return_value=path), \
+                    mock.patch.object(main_window.updater, "is_frozen", return_value=True), \
+                    mock.patch.object(main_window.dialogs, "confirm",
+                                      return_value=False) as confirm:
+                main_window.MainWindow._on_update_checked(
+                    self._Window(force), True, "v1.2.9", "https://x")
+        return confirm.call_count
+
+    def test_manual_check_pops_every_time(self):
+        self.assertEqual(self._popped(True, "v1.2.9"), 1, "手动检查即使已提示过也要弹")
+        self.assertEqual(self._popped(True, ""), 1)
+
+    def test_auto_check_pops_once_per_version(self):
+        self.assertEqual(self._popped(False, "v1.2.9"), 0, "自动检查同一版本只弹一次")
+        self.assertEqual(self._popped(False, ""), 1)
 
 
 if __name__ == "__main__":
