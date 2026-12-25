@@ -1029,8 +1029,10 @@ private fun LedgerSection(vm: AppViewModel) {
     Spacer(Modifier.height(12.dp))
 
     val peak = stats.maxTierCount().coerceAtLeast(1)
+    val scored = stats.tiers.values.sum()
     for (tier in listOf("5", "4", "3", "2", "1")) {
         val count = stats.tiers[tier] ?: 0
+        val percent = if (scored > 0) Math.round(count * 100.0 / scored).toInt() else 0
         Row(
             Modifier.fillMaxWidth().padding(vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1054,10 +1056,10 @@ private fun LedgerSection(vm: AppViewModel) {
             }
             Spacer(Modifier.width(10.dp))
             Text(
-                "$count 首",
+                "$count 首 · $percent%",
                 fontSize = 11.sp,
                 color = NCMP.Muted,
-                modifier = Modifier.width(44.dp),
+                modifier = Modifier.width(76.dp),
             )
         }
     }
@@ -1290,20 +1292,24 @@ private fun HistoryContent(vm: AppViewModel) {
                 StatCell("累计曲目", "${vm.trackStats.total} 首", Modifier.weight(1f))
                 StatCell("累计批注", "${vm.trackStats.notes} 条", Modifier.weight(1f))
             }
-            if (vm.points.isNotEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "合伙人",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = NCMP.Ink,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { vm.refreshPoints() }) {
-                        Text("刷新", fontSize = 12.sp, color = NCMP.Brand)
-                    }
+            // 合伙人标题行常显（和桌面端一致）：即使还没查到数据，也能手动点「刷新」去查一次
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "合伙人",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = NCMP.Ink,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { vm.refreshPoints() }) {
+                    Text("刷新", fontSize = 12.sp, color = NCMP.Brand)
                 }
+            }
+            if (vm.points.isEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text("点「刷新」获取积分与称号", fontSize = 12.sp, color = NCMP.Muted)
+            } else {
                 Spacer(Modifier.height(4.dp))
                 vm.points.forEach { (label, value) -> PointsRow(label, value) }
                 // 称号：当前档 + 距下一档还差多少 + 完整阈值表
