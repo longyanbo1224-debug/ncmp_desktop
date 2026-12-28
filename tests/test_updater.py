@@ -84,14 +84,55 @@ class InnoScriptTest(unittest.TestCase):
 
 
 class SetupDownloadUrlsTest(unittest.TestCase):
-    def test_mirror_first_then_direct_github(self):
+    def test_mirrors_first_then_direct_github(self):
         urls = updater.setup_download_urls("v1.3.0")
-        self.assertEqual(len(urls), 2)
-        self.assertNotIn("github.com", urls[0].split("?")[0].split("/")[2])
+        self.assertEqual(len(urls), len(updater.DOWNLOAD_MIRRORS) + 1)
+        self.assertTrue(all("github.com" not in u.split("/")[2] for u in urls[:-1]))
         self.assertTrue(urls[0].endswith(
             "/https://github.com/longyanbo1224-debug/ncmp_desktop/"
             "releases/download/v1.3.0/ncmp-setup.exe"))
-        self.assertEqual(urls[1], updater.setup_asset_url("v1.3.0"))
+        self.assertEqual(urls[-1], updater.setup_asset_url("v1.3.0"))
+
+
+class FastestNodeTest(unittest.TestCase):
+    """下载前并发测速，优先使用实测最快的节点。"""
+
+    def test_rank_urls_sorts_by_measured_speed(self):
+        urls = ["https://slow.test/x", "https://fast.test/x", "https://dead.test/x"]
+        speeds = {"https://slow.test/x": 40 * 1024,
+                  "https://fast.test/x": 800 * 1024,
+                  "https://dead.test/x": None}
+        with mock.patch.object(updater, "probe_speed", side_effect=lambda u: speeds[u]):
+            self.assertEqual(
+                updater.rank_urls(urls),
+                ["https://fast.test/x", "https://slow.test/x", "https://dead.test/x"])
+
+    def test_rank_urls_keeps_original_order_when_all_probes_fail(self):
+        urls = ["https://a.test/x", "https://b.test/x"]
+        with mock.patch.object(updater, "probe_speed", return_value=None):
+            self.assertEqual(updater.rank_urls(urls), urls)
+
+    def test_probe_speed_rejects_html_and_non_pe(self):
+        class Resp:
+            def __init__(self, payload, ctype="application/octet-stream", code=206):
+                self.payload, self.ctype, self.status_code = payload, ctype, code
+                self.headers = {"Content-Type": ctype}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def iter_content(self, chunk_size):
+                yield self.payload
+
+        with mock.patch.object(updater.requests, "get",
+                               return_value=Resp(b"<html>landing</html>", "text/html")):
+            self.assertIsNone(updater.probe_speed("https://bad.test/x"))
+        with mock.patch.object(updater.requests, "get",
+                               return_value=Resp(b"NOTPE" + b"\0" * 4096)):
+            self.assertIsNone(updater.probe_speed("https://bad.test/x"))
 
 
 class UpdateDownloadWorkerTest(unittest.TestCase):
@@ -122,10 +163,11 @@ class UpdateDownloadWorkerTest(unittest.TestCase):
                     yield self.payload[i:i + chunk_size]
         return Resp(data, content_type)
 
-    def _worker(self, urls):
-        worker = self.mod.UpdateDownloadWorker(urls, self.dest)
-        results = {"done": [], "failed": []}
+    def _worker(self, urls, probe=False):
+        worker = self.mod.UpdateDownloadWorker(urls, self.dest, probe=probe)
+        results = {"done": [], "failed": [], "status": []}
         # 不启动线程，直接调 run() 测重试与校验逻辑
+        worker.status.connect(lambda m: results["status"].append(m))
         worker.done.connect(lambda p: results["done"].append(p))
         worker.failed.connect(lambda m: results["failed"].append(m))
         return worker, results
@@ -166,6 +208,24 @@ class UpdateDownloadWorkerTest(unittest.TestCase):
         self.assertIn("a.test", results["failed"][0])
         self.assertIn("b.test", results["failed"][0])
 
+    def test_probes_and_downloads_from_fastest_node(self):
+        urls = ["https://slow.test/x", "https://fast.test/x"]
+        worker, results = self._worker(urls, probe=True)
+        calls = []
+
+        def fake_get(url, **kw):
+            calls.append(url)
+            return self._resp(self.valid)
+
+        with mock.patch.object(updater, "rank_urls",
+                               return_value=["https://fast.test/x", "https://slow.test/x"]), \
+                mock.patch.object(self.mod.requests, "get", side_effect=fake_get):
+            worker.run()
+        self.assertEqual(calls, ["https://fast.test/x"])
+        self.assertEqual(results["done"], [self.dest])
+        self.assertTrue(any("测速" in s for s in results["status"]))
+        self.assertTrue(any("fast.test" in s for s in results["status"]))
+
 
 class SetupDownloadPathTest(unittest.TestCase):
     """安装程序默认下到用户「下载」目录，而不是临时目录。"""
@@ -205,12 +265,14 @@ class ManualUpdateFlowTest(unittest.TestCase):
         self.assertNotIn("正在安装并重启", body)
         start_update = source[source.index("    def _start_update("):start]
         self.assertIn("updater.setup_download_path()", start_update)
+        self.assertIn("worker.status.connect(dialog.set_status)", start_update)
         self.assertNotIn("gettempdir()", start_update)
 
     def test_update_dialog_promises_downloads_dir_and_interactive_wizard(self):
         source = self._main_window_source()
         self.assertIn('yes="下载安装程序"', source)
         self.assertIn("「下载」目录", source)
+        self.assertIn("自动测速选择最快的节点", source)
         self.assertIn("自动打开安装向导", source)
         self.assertNotIn('yes="下载并安装"', source)
         self.assertNotIn("正在安装并重启", source)
