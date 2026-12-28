@@ -713,6 +713,7 @@ class MainWindow(QMainWindow):
         """用户点了「下载并安装」：后台下载安装包并显示进度。"""
         url = updater.desktop_asset_url(version)
         dest = os.path.join(tempfile.gettempdir(), updater.DESKTOP_ASSET_NAME)
+        self._update_target_version = version
         dialog = UpdateProgressDialog(self, version)
         self._update_progress_dialog = dialog
         worker = UpdateDownloadWorker(url, dest, self)
@@ -749,26 +750,35 @@ class MainWindow(QMainWindow):
 
     def _on_update_downloaded(self, path: str) -> None:
         worker = self._update_download_worker
-        self._close_update_progress()
         self._update_download_worker = None
         if not updater.validate_package(path):
+            self._close_update_progress()
             dialogs.error(
                 self, "更新失败",
                 "下载的安装包不完整（里面没有 ncmp desktop.exe），请重试或到下载页手动下载。")
             return
-        if not updater.launch_installer(path):
+        version = str(getattr(self, "_update_target_version", "") or "")
+        if not updater.launch_installer(path, version=version):
+            self._close_update_progress()
             dialogs.error(
                 self, "更新失败",
                 "无法启动安装脚本，请到下载页手动下载替换。")
             return
+        # 换成「正在安装」状态再退出：用户得知道接下来是在装、不是卡住了
+        dialog = getattr(self, "_update_progress_dialog", None)
+        if dialog is not None:
+            try:
+                dialog.set_installing()
+            except Exception:
+                pass
         # 等下载线程彻底退出，免得退出应用时 QThread 还活着
         if worker is not None:
             try:
                 worker.wait(3000)
             except Exception:
                 pass
-        # 退出让安装脚本替换目录，替换完它会拉起新版
-        self.quit_app()
+        # 留半秒让「正在安装并重启」露个脸，再退出交给安装脚本替换目录
+        QTimer.singleShot(600, self.quit_app)
 
     def _on_schedule_cloud_finished(self, ok: bool, msg: str) -> None:
         """云端 worker 完成 → 托盘通知（定时 + 手动都走这条）。"""
