@@ -98,6 +98,21 @@ class TestTodayPage(unittest.TestCase):
         page.toggle_detail()
         self.assertTrue(page._detail.isHidden())
 
+    def test_detail_cards_align_with_right_rail(self):
+        """运行详情的步骤/日志都是圆角卡片，右卡与上方右栏同宽、同右边界。"""
+        from app.ui.widgets.card import Card
+        from app.ui.pages import task_page as mod
+
+        page = self._page()
+        lay = page._detail.layout()
+        cards = [lay.itemAt(i).widget() for i in range(lay.count())]
+        self.assertEqual(len(cards), 2)
+        self.assertTrue(all(isinstance(c, Card) for c in cards))
+        self.assertIn(page._step_list, cards[0].findChildren(type(page._step_list)))
+        self.assertIn(page._log_view, cards[1].findChildren(type(page._log_view)))
+        self.assertEqual(cards[1].width(), mod._RAIL_WIDTH)
+        self.assertEqual(page._build_rail().width(), cards[1].width())
+
     def test_loads_today_from_track_log(self):
         """今天已经评过、再打开程序时，曲目表必须是今天评过的那些。
 

@@ -18,7 +18,7 @@ from typing import Optional, Tuple
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QSplitter, QToolButton, QVBoxLayout, QWidget,
+    QScrollArea, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app.cookie_store import CookieStore
@@ -300,31 +300,27 @@ class TaskPage(QWidget):
         return rail
 
     def _build_detail(self) -> QWidget:
-        """运行详情：步骤树铺满左侧，日志收成右侧 240px 窄栏（同右栏宽）。"""
+        """运行详情：步骤与日志两张次卡，右卡与上方右栏同宽、左右边缘对齐。"""
+        card_margins = (theme.SP_3, theme.SP_4, theme.SP_3, theme.SP_4)
         wrapper = QWidget()
-        lay = QVBoxLayout(wrapper)
+        wrapper.setFixedHeight(260)
+        lay = QHBoxLayout(wrapper)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(theme.SP_2)
+        lay.setSpacing(theme.SP_4)
 
-        splitter = QSplitter(Qt.Horizontal)
+        step_card = Card(margins=card_margins)
         self._step_list = StepList()
-        self._log_view = LogView()
-        log_pane = QWidget()
-        log_pane.setFixedWidth(_RAIL_WIDTH)
-        log_lay = QVBoxLayout(log_pane)
-        log_lay.setContentsMargins(0, 0, 0, 0)
-        log_lay.setSpacing(theme.SP_1)
+        step_card.body.addWidget(self._step_list)
+        lay.addWidget(step_card, 1)
+
+        log_card = Card(margins=card_margins)
+        log_card.setFixedWidth(_RAIL_WIDTH)
         log_title = QLabel("日志")
         log_title.setObjectName("sectionHeading")
-        log_lay.addWidget(log_title)
-        log_lay.addWidget(self._log_view, 1)
-        splitter.addWidget(self._step_list)
-        splitter.addWidget(log_pane)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 0)
-        splitter.setChildrenCollapsible(False)
-        splitter.setFixedHeight(260)
-        lay.addWidget(splitter)
+        log_card.body.addWidget(log_title)
+        self._log_view = LogView()
+        log_card.body.addWidget(self._log_view, 1)
+        lay.addWidget(log_card, 0)
         return wrapper
 
     # ------------------------------------------------------------------
