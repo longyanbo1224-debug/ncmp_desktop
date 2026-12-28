@@ -12,8 +12,8 @@ android {
         applicationId = "com.ncmp.mobile"
         minSdk = 24
         targetSdk = 34
-        versionCode = 21
-        versionName = "1.2.9"
+        versionCode = 22
+        versionName = "1.3.0"
     }
 
     // 签名配置必须在 buildTypes 之前：release 构建要引用它。
