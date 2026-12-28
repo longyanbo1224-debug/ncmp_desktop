@@ -715,12 +715,12 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _start_update(self, version: str) -> None:
         """用户点了「下载安装程序」：后台下载安装程序并显示进度，不做替换。"""
-        url = updater.setup_asset_url(version)
+        urls = updater.setup_download_urls(version)
         dest = os.path.join(tempfile.gettempdir(), updater.SETUP_ASSET_NAME)
         self._update_target_version = version
         dialog = UpdateProgressDialog(self, version)
         self._update_progress_dialog = dialog
-        worker = UpdateDownloadWorker(url, dest, self)
+        worker = UpdateDownloadWorker(urls, dest, self)
         self._update_download_worker = worker
         worker.progress.connect(dialog.set_progress)
         worker.done.connect(self._on_update_downloaded)
