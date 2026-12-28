@@ -41,10 +41,10 @@ class UpdateProgressDialog(dialogs.FramelessDialog):
 
         row = QHBoxLayout()
         row.addStretch(1)
-        cancel = QPushButton("取消")
-        cancel.setObjectName("secondaryButton")
-        cancel.clicked.connect(self._on_cancel)
-        row.addWidget(cancel)
+        self._cancel_btn = QPushButton("取消")
+        self._cancel_btn.setObjectName("secondaryButton")
+        self._cancel_btn.clicked.connect(self._on_cancel)
+        row.addWidget(self._cancel_btn)
         root.addLayout(row)
 
         # 焦点落在对话框本身，避免一打开就有焦点框
@@ -58,6 +58,13 @@ class UpdateProgressDialog(dialogs.FramelessDialog):
 
     def set_status(self, text: str) -> None:
         self._status.setText(text)
+
+    def set_installing(self) -> None:
+        """下载完了、正在替换文件：进度条走满，取消按钮不再可用。"""
+        self._bar.setValue(100)
+        self._status.setText("下载完成，正在安装并重启（通常 10–30 秒），请稍候…")
+        self._cancel_btn.setEnabled(False)
+        self._cancel_btn.setText("安装中")
 
     def _on_cancel(self) -> None:
         self.cancelled.emit()
