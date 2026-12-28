@@ -1,4 +1,4 @@
-"""后台线程：下载新版安装包（带进度，可取消，镜像优先 + 直连兜底）。"""
+"""后台线程：测速选最快节点下载新版安装包（带进度，可取消，失败自动换节点）。"""
 from __future__ import annotations
 
 import os
@@ -23,13 +23,15 @@ class UpdateDownloadWorker(QThread):
     """
 
     progress = Signal(int)
+    status = Signal(str)
     done = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, urls, dest: str, parent=None) -> None:
+    def __init__(self, urls, dest: str, parent=None, probe: bool = True) -> None:
         super().__init__(parent)
         self._urls = [urls] if isinstance(urls, str) else list(urls)
         self._dest = dest
+        self._probe = probe
         self._cancel = False
 
     def cancel(self) -> None:
@@ -68,10 +70,16 @@ class UpdateDownloadWorker(QThread):
 
     def run(self) -> None:  # noqa: D401
         tmp = f"{self._dest}.part"
+        urls = self._urls
+        if self._probe and len(urls) > 1 and not self._cancel:
+            self.status.emit("正在测速，自动选择最快的下载节点…")
+            urls = updater.rank_urls(urls)
         errors = []
-        for url in self._urls:
+        for url in urls:
             if self._cancel:
                 break
+            host = url.split("/")[2]
+            self.status.emit(f"正在从 {host} 下载安装包…")
             try:
                 self._download_one(url, tmp)
                 if self._cancel:
@@ -80,7 +88,7 @@ class UpdateDownloadWorker(QThread):
                 self.done.emit(self._dest)
                 return
             except Exception as e:
-                errors.append(f"{url.split('/')[2]}: {e}")
+                errors.append(f"{host}: {e}")
             finally:
                 if os.path.exists(tmp):
                     try:

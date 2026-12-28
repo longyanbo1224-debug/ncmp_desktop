@@ -660,8 +660,9 @@ class MainWindow(QMainWindow):
         """后台查到新版本：托盘提示 + 关于页入口，窗口可见时再弹一次窗。
 
         没有静默自动更新——这个 exe 没有代码签名（见 app/update_check.py）。
-        打包的 exe 版可以在弹窗里点「下载安装程序」，只下载 ``ncmp-setup.exe``，
-        由用户手动双击运行安装向导完成升级，程序不替换任何文件；便携 zip 版
+        打包的 exe 版在弹窗里点「下载安装程序」后，会并发测速各节点、选最快的
+        把 ``ncmp-setup.exe`` 下到「下载」目录，随后自动打开安装向导并退出旧程序，
+        由用户在向导里点「下一步」完成升级，程序不自行替换文件；便携 zip 版
         由用户手动解压复制到目录替换。源码运行时退回打开下载页。
         同一版本只**自动**弹一次（提示过的版本记在 AppConfig 里）；用户在关于页
         手动点「检查更新」时不受这个限制，点了就要把结果说出来。
@@ -698,7 +699,8 @@ class MainWindow(QMainWindow):
                 self, "发现新版本",
                 f"ncmp desktop 有新版本 {version}（当前 v{__version__}）。\n"
                 f"{notes}"
-                "点「下载安装程序」会把新版的 ncmp-setup.exe 下载到「下载」目录；"
+                "点「下载安装程序」会自动测速选择最快的节点，"
+                "把新版的 ncmp-setup.exe 下载到「下载」目录；"
                 "下载完成后自动打开安装向导并退出当前程序，"
                 "由你在向导里点「下一步」完成升级，不会静默替换文件。",
                 yes="下载安装程序", no="以后再说", default_no=False):
@@ -714,14 +716,16 @@ class MainWindow(QMainWindow):
     # 更新：下载 Inno Setup 安装程序到「下载」目录 → 打开向导，用户点下一步
     # ------------------------------------------------------------------
     def _start_update(self, version: str) -> None:
-        """用户点了「下载安装程序」：下到「下载」目录并显示进度，不做替换。"""
+        """用户点了「下载安装程序」：测速选最快节点，下到「下载」目录并显示进度，不做替换。"""
         urls = updater.setup_download_urls(version)
         dest = updater.setup_download_path()
         self._update_target_version = version
         dialog = UpdateProgressDialog(self, version)
+        dialog.set_status("正在测速，自动选择最快的下载节点…")
         self._update_progress_dialog = dialog
-        worker = UpdateDownloadWorker(urls, dest, self)
+        worker = UpdateDownloadWorker(urls, dest, self, probe=True)
         self._update_download_worker = worker
+        worker.status.connect(dialog.set_status)
         worker.progress.connect(dialog.set_progress)
         worker.done.connect(self._on_update_downloaded)
         worker.failed.connect(self._on_update_download_failed)
