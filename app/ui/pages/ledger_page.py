@@ -139,6 +139,8 @@ class LedgerPage(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._expanded_days = set()
+        # 执行情况按月筛选：None=首次（自动切到最近一月），""=全部，否则 "YYYY-MM"
+        self._selected_month = None
         self._build_ui()
         self.refresh()
 
@@ -274,6 +276,9 @@ class LedgerPage(QWidget):
         history_hint = QLabel("一天一条；同一天多次执行合并在这里，点开看明细")
         history_hint.setObjectName("captionText")
         section_lay.addWidget(history_hint)
+        self._history_filter = QHBoxLayout()
+        self._history_filter.setSpacing(theme.SP_1)
+        section_lay.addLayout(self._history_filter)
         self._history_box = QWidget()
         self._history_lay = QVBoxLayout(self._history_box)
         self._history_lay.setContentsMargins(0, 0, 0, 0)
@@ -638,6 +643,12 @@ class LedgerPage(QWidget):
                 continue
             groups.setdefault(moment.date().isoformat(), []).append((moment, entry))
 
+        months = sorted({day[:7] for day in groups}, reverse=True)
+        if self._selected_month is None:
+            # 首次默认只看最近一月，别一屏摊开几百天
+            self._selected_month = months[0] if months else ""
+        self._rebuild_filter(months)
+
         if not groups:
             empty = QLabel("还没有执行记录，点「今日」页的「立即执行」跑第一次。")
             empty.setObjectName("captionText")
@@ -645,12 +656,45 @@ class LedgerPage(QWidget):
             self._history_lay.addWidget(empty)
             return
 
-        for day in sorted(groups, reverse=True):
+        selected = self._selected_month or ""
+        days = sorted((day for day in groups
+                       if not selected or day[:7] == selected), reverse=True)
+        if not days:
+            empty = QLabel("这个月没有执行记录。")
+            empty.setObjectName("captionText")
+            empty.setWordWrap(True)
+            self._history_lay.addWidget(empty)
+            return
+
+        for day in days:
             runs = sorted(groups[day], key=lambda pair: pair[0], reverse=True)
             self._history_lay.addWidget(self._history_day(day, runs))
             rule = QFrame()
             rule.setObjectName("rule")
             self._history_lay.addWidget(rule)
+
+    def _rebuild_filter(self, months) -> None:
+        """重建月份筛选 chips：全部 + 每个有记录的月份（新→旧）。"""
+        while self._history_filter.count():
+            item = self._history_filter.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        if not months:
+            return
+        selected = self._selected_month or ""
+        for key in ("",) + tuple(months):
+            label = "全部" if not key else _month_label(key)
+            btn = QPushButton(label)
+            btn.setObjectName("primaryButton" if key == selected else "secondaryButton")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, k=key: self._select_month(k))
+            self._history_filter.addWidget(btn)
+        self._history_filter.addStretch(1)
+
+    def _select_month(self, key: str) -> None:
+        self._selected_month = key
+        self._render_history()
 
     def _history_day(self, day: str, runs) -> QWidget:
         statuses = [_run_status(entry) for _, entry in runs]
@@ -794,6 +838,15 @@ def _day_title(day: str) -> str:
         return f"{moment.month}月{moment.day}日"
     except Exception:
         return day
+
+
+def _month_label(key: str) -> str:
+    """2026-12 → 2026年12月。解析失败原样返回。"""
+    try:
+        year, month = key.split("-")
+        return f"{year}年{int(month)}月"
+    except Exception:
+        return key
 
 
 def _weekday(day: str) -> str:
