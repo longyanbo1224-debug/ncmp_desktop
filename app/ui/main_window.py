@@ -66,6 +66,8 @@ class MainWindow(QMainWindow):
         # 自更新下载线程与进度弹窗（用的时候才建，平时是 None）
         self._update_download_worker = None
         self._update_progress_dialog = None
+        # 正在安装更新：此时关窗口必须真的退出（安装程序要替换 exe），不能缩到托盘
+        self._force_quit = False
         # 是否已排定一次延迟启动的定时任务。补跑要靠它判断
         # "延迟窗口里已经有任务在排队了，别再触发一次"。
         self._pending_run = False
@@ -703,12 +705,12 @@ class MainWindow(QMainWindow):
             pass
 
     # ------------------------------------------------------------------
-    # 自更新：下载安装包 → 替换旧目录 → 重启
+    # 自更新：下载 Inno Setup 安装程序 → 静默安装 → 重启
     # ------------------------------------------------------------------
     def _start_update(self, version: str) -> None:
-        """用户点了「下载并安装」：后台下载安装包并显示进度。"""
-        url = updater.desktop_asset_url(version)
-        dest = os.path.join(tempfile.gettempdir(), updater.DESKTOP_ASSET_NAME)
+        """用户点了「下载并安装」：后台下载安装程序并显示进度。"""
+        url = updater.setup_asset_url(version)
+        dest = os.path.join(tempfile.gettempdir(), updater.SETUP_ASSET_NAME)
         self._update_target_version = version
         dialog = UpdateProgressDialog(self, version)
         self._update_progress_dialog = dialog
@@ -747,18 +749,21 @@ class MainWindow(QMainWindow):
     def _on_update_downloaded(self, path: str) -> None:
         worker = self._update_download_worker
         self._update_download_worker = None
-        if not updater.validate_package(path):
+        if not updater.validate_setup(path):
             self._close_update_progress()
             dialogs.error(
                 self, "更新失败",
-                "下载的安装包不完整（里面没有 ncmp desktop.exe），请重试或到下载页手动下载。")
+                "下载的安装程序不完整，请重试或到下载页手动下载。")
             return
         version = str(getattr(self, "_update_target_version", "") or "")
+        # 安装程序会通过 Restart Manager 请本进程让路：这期间关窗口要真退出，不能缩到托盘
+        self._force_quit = True
         if not updater.launch_installer(path, version=version):
+            self._force_quit = False
             self._close_update_progress()
             dialogs.error(
                 self, "更新失败",
-                "无法启动安装脚本，请到下载页手动下载替换。")
+                "无法启动安装程序，请到下载页手动下载替换。")
             return
         # 换成「正在安装」状态再退出：用户得知道接下来是在装、不是卡住了
         dialog = getattr(self, "_update_progress_dialog", None)
@@ -797,6 +802,10 @@ class MainWindow(QMainWindow):
     # 关闭事件
     # ------------------------------------------------------------------
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        if self._force_quit:
+            self.quit_app()
+            event.accept()
+            return
         action = self.app_config.close_action
         if action is None:
             choice, remember = self._ask_close_action()

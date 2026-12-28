@@ -1,94 +1,103 @@
-"""桌面端自更新安装的测试：下载地址、安装包校验、替换脚本生成。"""
+"""桌面端自更新安装的测试：安装程序地址、校验、静默安装参数与结果文件。"""
 import os
 import tempfile
 import time
 import unittest
-import zipfile
 from pathlib import Path
+from unittest import mock
 
 from app import updater
 
 
-class AssetUrlTest(unittest.TestCase):
-    def test_desktop_asset_url(self):
-        url = updater.desktop_asset_url("v1.2.10")
+class SetupAssetUrlTest(unittest.TestCase):
+    def test_setup_asset_url(self):
+        url = updater.setup_asset_url("v1.2.10")
         self.assertEqual(
             url,
             f"https://github.com/{updater.GITHUB_REPO}/releases/download/"
-            "v1.2.10/ncmp.desktop.zip")
+            "v1.2.10/ncmp-setup.exe")
 
-    def test_desktop_asset_url_trims_whitespace(self):
+    def test_setup_asset_url_trims_whitespace(self):
         self.assertTrue(
-            updater.desktop_asset_url("  v1.2.10 ").endswith(
-                "/v1.2.10/ncmp.desktop.zip"))
+            updater.setup_asset_url("  v1.2.10 ").endswith("/v1.2.10/ncmp-setup.exe"))
 
 
-class ValidatePackageTest(unittest.TestCase):
-    def _make_zip(self, names):
-        fd, path = tempfile.mkstemp(suffix=".zip")
+class ValidateSetupTest(unittest.TestCase):
+    def _make(self, data):
+        fd, path = tempfile.mkstemp(suffix=".exe")
         os.close(fd)
         self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
-        with zipfile.ZipFile(path, "w") as zf:
-            for name in names:
-                zf.writestr(name, b"x")
+        with open(path, "wb") as fp:
+            fp.write(data)
         return path
 
-    def test_package_with_exe_is_valid(self):
-        path = self._make_zip(["ncmp desktop/ncmp desktop.exe",
-                               "ncmp desktop/_internal/py.dll"])
-        self.assertTrue(updater.validate_package(path))
+    def test_pe_file_with_enough_size_is_valid(self):
+        path = self._make(b"MZ" + b"\0" * updater._MIN_SETUP_BYTES)
+        self.assertTrue(updater.validate_setup(path))
 
-    def test_package_without_exe_is_invalid(self):
-        self.assertFalse(updater.validate_package(self._make_zip(["readme.txt"])))
-
-    def test_corrupt_or_missing_is_invalid(self):
-        self.assertFalse(updater.validate_package("/no/such/file.zip"))
-        fd, path = tempfile.mkstemp(suffix=".zip")
-        os.close(fd)
-        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
-        Path(path).write_bytes(b"not a zip")
-        self.assertFalse(updater.validate_package(path))
+    def test_tiny_or_non_pe_or_missing_is_invalid(self):
+        self.assertFalse(updater.validate_setup(self._make(b"MZ")))  # 太小
+        self.assertFalse(updater.validate_setup(
+            self._make(b"<html>" + b"\0" * updater._MIN_SETUP_BYTES)))  # 不是 PE
+        self.assertFalse(updater.validate_setup("/no/such/setup.exe"))
 
 
-class InstallScriptTest(unittest.TestCase):
-    def test_script_carries_pid_and_paths(self):
-        script = updater.build_install_script(
-            4321, r"C:\tmp\ncmp.desktop.zip", r"C:\apps\ncmp desktop", "v1.3.0")
-        self.assertIn("4321", script)
-        self.assertIn(r"C:\tmp\ncmp.desktop.zip", script)
-        self.assertIn(r"C:\apps\ncmp desktop", script)
-        self.assertIn("v1.3.0", script)
-        self.assertIn("Expand-Archive", script)
+class InstallerArgsTest(unittest.TestCase):
+    def test_silent_update_args(self):
+        args = updater.installer_args()
+        for flag in ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+                     "/CLOSEAPPLICATIONS", "/NCMPUPDATE=1"):
+            self.assertIn(flag, args)
+        self.assertFalse(any(a.startswith("/NCMPVERSION=") for a in args))
 
-    def test_single_quotes_are_escaped(self):
-        script = updater.build_install_script(1, r"C:\it's\x.zip", r"C:\dir's\x")
-        self.assertIn("it''s", script)
-        self.assertIn("dir''s", script)
+    def test_version_is_passed_through(self):
+        self.assertIn("/NCMPVERSION=v1.3.0", updater.installer_args("v1.3.0"))
 
-    def test_script_leaves_install_dir_as_working_directory(self):
-        """安装脚本不能把安装目录当工作目录：Windows 不允许重命名进程的当前目录。"""
-        script = updater.build_install_script(1, r"C:\x.zip", r"C:\apps\ncmp desktop")
-        self.assertIn("Set-Location -Path $env:TEMP", script)
-        self.assertIn("[Environment]::CurrentDirectory = $env:TEMP", script)
 
-    def test_failed_rename_stops_instead_of_moving_into_old_dir(self):
-        """旧目录改名失败时必须中止，不能把新版塞进旧目录里再启动旧 exe。"""
-        script = updater.build_install_script(1, r"C:\x.zip", r"C:\apps\ncmp desktop")
-        self.assertIn("if (-not $renamed) { throw", script)
-        # 失败分支：写结果、恢复旧目录、重新拉起旧版
-        self.assertIn("Write-Result $false", script)
-        self.assertIn("Rename-Item -Path $old -NewName $leaf", script)
+class LaunchInstallerTest(unittest.TestCase):
+    def test_launches_setup_from_temp_dir(self):
+        path = r"C:\tmp\ncmp-setup.exe"
+        with mock.patch.object(updater.subprocess, "Popen") as popen:
+            self.assertTrue(updater.launch_installer(path, version="v1.3.0"))
+        cmd = popen.call_args.args[0]
+        self.assertEqual(cmd[0], path)
+        self.assertIn("/NCMPVERSION=v1.3.0", cmd)
+        self.assertEqual(popen.call_args.kwargs["cwd"], tempfile.gettempdir())
 
-    def test_script_writes_result_file(self):
-        script = updater.build_install_script(1, r"C:\x.zip", r"C:\apps\ncmp desktop")
-        self.assertIn("ncmp-update-result.json", script)
-        self.assertIn("Write-Result $true", script)
+    def test_spawn_error_returns_false(self):
+        with mock.patch.object(updater.subprocess, "Popen", side_effect=OSError("no")):
+            self.assertFalse(updater.launch_installer(r"C:\tmp\ncmp-setup.exe"))
+
+
+class InnoScriptTest(unittest.TestCase):
+    """installer/ncmp.iss 要和 updater 的参数、结果文件名对得上。"""
+
+    ISS = Path(__file__).resolve().parent.parent / "installer" / "ncmp.iss"
+
+    def _script(self):
+        return self.ISS.read_text(encoding="utf-8-sig")
+
+    def test_script_exists_and_uses_build_define(self):
+        script = self._script()
+        self.assertIn("#ifndef AppVersion", script)
+        self.assertIn("Source: \"..\\dist\\ncmp desktop\\*\"", script)
+        self.assertIn("OutputBaseFilename=ncmp-setup", script)
+
+    def test_script_matches_updater_contract(self):
+        script = self._script()
+        self.assertIn("/NCMPUPDATE=", script)
+        self.assertIn("/NCMPVERSION=", script)
+        self.assertIn(updater.RESULT_NAME, script)
+
+    def test_script_restarts_app_only_in_update_mode(self):
+        script = self._script()
+        self.assertIn("Check: IsSilentUpdate", script)
+        self.assertIn("function IsSilentUpdate(): Boolean;", script)
 
 
 class ConsumeResultTest(unittest.TestCase):
     def setUp(self):
         import json
-        from unittest import mock
         self.json = json
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -109,10 +118,10 @@ class ConsumeResultTest(unittest.TestCase):
         self.assertIsNone(updater.consume_result())
 
     def test_reads_failure_result(self):
-        self._write({"ok": False, "version": "v1.3.0", "error": "旧目录仍被占用"})
+        self._write({"ok": False, "version": "v1.3.0", "error": "安装程序未能完成替换"})
         result = updater.consume_result()
         self.assertFalse(result["ok"])
-        self.assertIn("旧目录仍被占用", result["error"])
+        self.assertIn("安装程序未能完成替换", result["error"])
 
     def test_missing_or_broken_returns_none(self):
         self.assertIsNone(updater.consume_result())

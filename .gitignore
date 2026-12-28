@@ -4,9 +4,10 @@ app/config/setting.json
 config/accounts.json
 config/task_history.json
 
-# 打包产物（PyInstaller，可重新生成）
+# 打包产物（PyInstaller / Inno Setup，可重新生成）
 dist/
 build/
+installer/Output/
 ncmp.spec
 ncmp desktop.spec
 _internal/
