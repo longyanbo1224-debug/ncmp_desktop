@@ -101,37 +101,6 @@ def _migrate_note_default_off(app_config) -> None:
     app_config.save()
 
 
-def _report_update_result(window: MainWindow) -> None:
-    """上次「下载并安装」的结果：成功弹提示，失败弹原因。
-
-    安装脚本把结果写进 %TEMP%，新版（或旧版）启动时读一次就删，避免每次启动都提示。
-    """
-    try:
-        from app import updater
-        result = updater.consume_result()
-    except Exception:
-        return
-    if not result:
-        return
-    if result.get("ok"):
-        try:
-            from app.ui.widgets import toast
-            version = str(result.get("version") or __version__)
-            toast.show("更新完成", f"已更新到 {version}")
-        except Exception:
-            pass
-        return
-    try:
-        from app.ui import dialogs
-        detail = str(result.get("error") or "未知原因")
-        dialogs.error(
-            window, "更新失败",
-            f"自动安装没有成功：{detail}\n"
-            "可以到「关于」页打开下载页手动下载替换。")
-    except Exception:
-        pass
-
-
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("ncmp desktop")
@@ -199,7 +168,6 @@ def main() -> int:
     logging.getLogger().info("ncmp desktop 已启动（版本 %s）", __version__)
     if log_dir_path:
         logging.getLogger().info("日志目录：%s", log_dir_path)
-    _report_update_result(window)
     return app.exec()
 
 
