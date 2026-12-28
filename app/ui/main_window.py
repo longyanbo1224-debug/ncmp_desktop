@@ -13,12 +13,11 @@ import math
 import os
 import random
 import sys
-import tempfile
 from datetime import datetime, timedelta
 from typing import Optional, Tuple
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QCloseEvent, QDesktopServices
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QPushButton,
@@ -695,8 +694,9 @@ class MainWindow(QMainWindow):
         elif dialogs.confirm(
                 self, "发现新版本",
                 f"ncmp desktop 有新版本 {version}（当前 v{__version__}）。\n"
-                "点「下载安装程序」只会把新版的 ncmp-setup.exe 下载到本地，"
-                "不会自动替换文件；下载完成后由你手动双击运行安装向导完成升级。",
+                "点「下载安装程序」会把新版的 ncmp-setup.exe 下载到「下载」目录；"
+                "下载完成后自动打开安装向导并退出当前程序，"
+                "由你在向导里点「下一步」完成升级，不会静默替换文件。",
                 yes="下载安装程序", no="以后再说", default_no=False):
             self._start_update(version)
         try:
@@ -707,12 +707,12 @@ class MainWindow(QMainWindow):
             pass
 
     # ------------------------------------------------------------------
-    # 更新：只下载 Inno Setup 安装程序，替换交给用户手动完成
+    # 更新：下载 Inno Setup 安装程序到「下载」目录 → 打开向导，用户点下一步
     # ------------------------------------------------------------------
     def _start_update(self, version: str) -> None:
-        """用户点了「下载安装程序」：后台下载安装程序并显示进度，不做替换。"""
+        """用户点了「下载安装程序」：下到「下载」目录并显示进度，不做替换。"""
         urls = updater.setup_download_urls(version)
-        dest = os.path.join(tempfile.gettempdir(), updater.SETUP_ASSET_NAME)
+        dest = updater.setup_download_path()
         self._update_target_version = version
         dialog = UpdateProgressDialog(self, version)
         self._update_progress_dialog = dialog
@@ -749,7 +749,7 @@ class MainWindow(QMainWindow):
             "可以在「关于」页打开下载页手动下载替换。")
 
     def _on_update_downloaded(self, path: str) -> None:
-        """安装程序下载完了：只告诉用户文件在哪，不启动、不替换、不退出。"""
+        """下载完成：打开交互式安装向导并退出旧程序，替换由用户在向导里完成。"""
         worker = self._update_download_worker
         self._update_download_worker = None
         self._close_update_progress()
@@ -758,24 +758,20 @@ class MainWindow(QMainWindow):
                 self, "更新失败",
                 "下载的安装程序不完整，请重试或到下载页手动下载。")
             return
-        version = str(getattr(self, "_update_target_version", "") or "")
         if worker is not None:
             try:
                 worker.wait(3000)
             except Exception:
                 pass
-        if dialogs.confirm(
-                self, "下载完成",
-                f"新版本 {version} 的安装程序已下载，程序不会自动替换文件。\n\n"
-                f"安装程序保存在：\n{path}\n\n"
-                "请手动双击运行它，按安装向导提示完成更新；\n"
-                "如果用的是便携 zip 版，请手动解压并复制到安装目录替换。",
-                yes="打开所在文件夹", no="知道了", default_no=True):
-            try:
-                QDesktopServices.openUrl(
-                    QUrl.fromLocalFile(os.path.dirname(path)))
-            except Exception:
-                pass
+        if not updater.launch_installer(path):
+            dialogs.error(
+                self, "更新失败",
+                f"无法打开安装程序：\n{path}\n请手动双击运行。")
+            return
+        # 安装向导要先替换正在运行的 exe：退出前把窗口关闭行为设成强制退出，
+        # quit_app 会停掉后台线程并移除托盘图标，避免残留后台进程占着旧文件。
+        self._force_quit = True
+        QTimer.singleShot(300, self.quit_app)
 
     def _on_schedule_cloud_finished(self, ok: bool, msg: str) -> None:
         """云端 worker 完成 → 托盘通知（定时 + 手动都走这条）。"""

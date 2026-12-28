@@ -74,6 +74,14 @@ class InnoScriptTest(unittest.TestCase):
         self.assertNotIn("VERYSILENT", script)
         self.assertNotIn("NCMPUPDATE", script)
 
+    def test_uninstall_stops_background_and_cleans_install_dir(self):
+        script = self._script()
+        self.assertIn("[UninstallRun]", script)
+        self.assertIn("taskkill", script)
+        self.assertIn('"/F /T /IM ""{#AppExeName}"""', script)
+        self.assertIn("[UninstallDelete]", script)
+        self.assertIn('Type: filesandordirs; Name: "{app}"', script)
+
 
 class SetupDownloadUrlsTest(unittest.TestCase):
     def test_mirror_first_then_direct_github(self):
@@ -159,29 +167,51 @@ class UpdateDownloadWorkerTest(unittest.TestCase):
         self.assertIn("b.test", results["failed"][0])
 
 
+class SetupDownloadPathTest(unittest.TestCase):
+    """安装程序默认下到用户「下载」目录，而不是临时目录。"""
+
+    def test_download_path_is_under_downloads_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(updater, "downloads_dir", return_value=tmp):
+                self.assertEqual(
+                    updater.setup_download_path(),
+                    os.path.join(tmp, "ncmp-setup.exe"))
+                self.assertTrue(os.path.isdir(tmp))
+
+    def test_downloads_dir_falls_back_to_home_downloads(self):
+        import PySide6.QtCore as qtc
+        with mock.patch.object(qtc.QStandardPaths, "writableLocation", return_value=""):
+            self.assertEqual(
+                updater.downloads_dir(), str(Path.home() / "Downloads"))
+
+
 class ManualUpdateFlowTest(unittest.TestCase):
-    """更新流程只下载 exe、交给用户手动安装，绝不自动替换或拉起安装程序。"""
+    """下载到「下载」目录 → 自动打开安装向导并退出旧程序，替换由用户点下一步。"""
 
     ROOT = Path(__file__).resolve().parent.parent
 
     def _main_window_source(self):
         return (self.ROOT / "app" / "ui" / "main_window.py").read_text(encoding="utf-8")
 
-    def test_downloaded_setup_is_not_launched_or_applied(self):
+    def test_downloaded_setup_launches_wizard_and_quits_old_app(self):
         source = self._main_window_source()
         start = source.index("    def _on_update_downloaded(")
         end = source.index("    def _on_schedule_cloud_finished(", start)
         body = source[start:end]
-        self.assertNotIn("launch_installer(", body, "下载完不能自动拉起安装程序")
-        self.assertNotIn("quit_app", body, "下载完不能退出程序")
-        self.assertNotIn("_force_quit", body, "下载完不能改退出行为")
-        self.assertIn("打开所在文件夹", body)
-        self.assertIn("手动双击", body)
-        self.assertIn("zip", body, "要提示便携 zip 版手动复制替换")
+        self.assertIn("launch_installer(path)", body, "下载完要自动打开安装向导")
+        self.assertIn("quit_app", body, "下载完要退出旧程序（含托盘后台）")
+        self.assertIn("_force_quit", body, "退出前要强制退出，绕过关闭确认")
+        self.assertNotIn("VERYSILENT", body)
+        self.assertNotIn("正在安装并重启", body)
+        start_update = source[source.index("    def _start_update("):start]
+        self.assertIn("updater.setup_download_path()", start_update)
+        self.assertNotIn("gettempdir()", start_update)
 
-    def test_update_dialog_only_promises_download(self):
+    def test_update_dialog_promises_downloads_dir_and_interactive_wizard(self):
         source = self._main_window_source()
         self.assertIn('yes="下载安装程序"', source)
+        self.assertIn("「下载」目录", source)
+        self.assertIn("自动打开安装向导", source)
         self.assertNotIn('yes="下载并安装"', source)
         self.assertNotIn("正在安装并重启", source)
 
