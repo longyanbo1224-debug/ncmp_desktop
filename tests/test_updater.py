@@ -75,6 +75,90 @@ class InnoScriptTest(unittest.TestCase):
         self.assertNotIn("NCMPUPDATE", script)
 
 
+class SetupDownloadUrlsTest(unittest.TestCase):
+    def test_mirror_first_then_direct_github(self):
+        urls = updater.setup_download_urls("v1.3.0")
+        self.assertEqual(len(urls), 2)
+        self.assertNotIn("github.com", urls[0].split("?")[0].split("/")[2])
+        self.assertTrue(urls[0].endswith(
+            "/https://github.com/longyanbo1224-debug/ncmp_desktop/"
+            "releases/download/v1.3.0/ncmp-setup.exe"))
+        self.assertEqual(urls[1], updater.setup_asset_url("v1.3.0"))
+
+
+class UpdateDownloadWorkerTest(unittest.TestCase):
+    """下载器遇到镜像超时/返回网页时自动切下一个地址，并校验安装包。"""
+
+    def setUp(self):
+        from app.workers import update_download_worker as mod
+        self.mod = mod
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dest = os.path.join(self.tmp.name, "ncmp-setup.exe")
+        self.valid = b"MZ" + b"\0" * updater._MIN_SETUP_BYTES
+
+    def _resp(self, data, content_type="application/octet-stream"):
+        class Resp:
+            def __init__(self, payload, ctype):
+                self.payload, self.ctype = payload, ctype
+                self.headers = {"Content-Length": str(len(payload)),
+                                "Content-Type": ctype}
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def raise_for_status(self):
+                pass
+            def iter_content(self, chunk_size):
+                for i in range(0, len(self.payload), chunk_size):
+                    yield self.payload[i:i + chunk_size]
+        return Resp(data, content_type)
+
+    def _worker(self, urls):
+        worker = self.mod.UpdateDownloadWorker(urls, self.dest)
+        results = {"done": [], "failed": []}
+        # 不启动线程，直接调 run() 测重试与校验逻辑
+        worker.done.connect(lambda p: results["done"].append(p))
+        worker.failed.connect(lambda m: results["failed"].append(m))
+        return worker, results
+
+    def test_falls_back_when_mirror_times_out(self):
+        worker, results = self._worker(["https://mirror.test/a", "https://github.com/a"])
+        calls = []
+        def fake_get(url, **kw):
+            calls.append(url)
+            if len(calls) == 1:
+                raise self.mod.requests.exceptions.ConnectTimeout("timed out")
+            return self._resp(self.valid)
+        with mock.patch.object(self.mod.requests, "get", side_effect=fake_get):
+            worker.run()
+        self.assertEqual(calls, ["https://mirror.test/a", "https://github.com/a"])
+        self.assertEqual(results["done"], [self.dest])
+        self.assertEqual(results["failed"], [])
+        self.assertTrue(updater.validate_setup(self.dest))
+
+    def test_rejects_html_page_and_uses_next_url(self):
+        worker, results = self._worker(["https://mirror.test/a", "https://github.com/a"])
+        responses = [self._resp(b"<!DOCTYPE html><html>landing</html>", "text/html"),
+                     self._resp(self.valid)]
+        with mock.patch.object(self.mod.requests, "get",
+                               side_effect=lambda url, **kw: responses.pop(0)):
+            worker.run()
+        self.assertEqual(results["done"], [self.dest])
+        self.assertEqual(results["failed"], [])
+        self.assertFalse(os.path.exists(f"{self.dest}.part"))
+
+    def test_reports_failure_when_all_urls_fail(self):
+        worker, results = self._worker(["https://a.test/x", "https://b.test/x"])
+        with mock.patch.object(self.mod.requests, "get",
+                               side_effect=self.mod.requests.exceptions.ConnectTimeout("no")):
+            worker.run()
+        self.assertEqual(results["done"], [])
+        self.assertEqual(len(results["failed"]), 1)
+        self.assertIn("a.test", results["failed"][0])
+        self.assertIn("b.test", results["failed"][0])
+
+
 class ManualUpdateFlowTest(unittest.TestCase):
     """更新流程只下载 exe、交给用户手动安装，绝不自动替换或拉起安装程序。"""
 

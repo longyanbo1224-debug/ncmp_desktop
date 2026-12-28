@@ -32,13 +32,27 @@ DESKTOP_ASSET_NAME = "ncmp.desktop.zip"
 EXE_NAME = "ncmp desktop.exe"
 #: 小于这个大小的 ncmp-setup.exe 肯定是下载失败/错误页
 _MIN_SETUP_BYTES = 1 << 20
+#: GitHub 下载加速镜像（路径式：镜像域名 + 完整 github.com 下载地址）。
+#: github.akams.cn 的 ?url= 入口只返回落地页、不下发文件，不能用于程序内下载；
+#: 实测 ghproxy.net 会正常返回安装程序的二进制内容。
+DOWNLOAD_MIRRORS = ("https://ghproxy.net",)
 
 
 def setup_asset_url(tag: str) -> str:
-    """某个 tag 对应的桌面端安装程序下载地址。"""
+    """某个 tag 对应的桌面端安装程序原始下载地址（github.com）。"""
     tag = str(tag or "").strip()
     return (f"https://github.com/{GITHUB_REPO}/releases/download/"
             f"{tag}/{SETUP_ASSET_NAME}")
+
+
+def setup_download_urls(tag: str) -> list[str]:
+    """安装程序的候选下载地址：国内镜像优先，GitHub 直连兜底。
+
+    国内直连 github.com 常出现 connect timeout；下载器逐个尝试，取第一个
+    返回完整 PE 安装包的地址。
+    """
+    direct = setup_asset_url(tag)
+    return [f"{mirror.rstrip('/')}/{direct}" for mirror in DOWNLOAD_MIRRORS] + [direct]
 
 
 def is_frozen() -> bool:
