@@ -56,6 +56,7 @@ class LoginWorker(QThread):
         self._password = ""
         self._use_md5 = False
         self._cancel_event = threading.Event()
+        self._regen_event = threading.Event()
         self._store = CookieStore()
         self._qr = QrLogin()
         self._pwd = PwdLogin()
@@ -64,16 +65,19 @@ class LoginWorker(QThread):
     # 启动接口
     # ------------------------------------------------------------------
     def start_qr(self) -> None:
-        """以扫码模式启动。"""
+        """以扫码模式启动；运行中再次调用会取消旧轮询并重新生成二维码。"""
         self._mode = "qr"
         self._cancel_event.clear()
-        if not self.isRunning():
-            self.start()
+        if self.isRunning():
+            self._regen_event.set()
+            return
+        self.start()
 
     def start_pwd(self, phone: str, password: str,
                   use_md5: bool = False) -> None:
         """以密码模式启动。"""
         self._mode = "pwd"
+        self._regen_event.clear()
         self._phone = phone
         self._password = password
         self._use_md5 = use_md5
@@ -84,6 +88,7 @@ class LoginWorker(QThread):
     def cancel(self) -> None:
         """停止轮询/取消当前操作。"""
         self._cancel_event.set()
+        self._regen_event.set()
 
     # ------------------------------------------------------------------
     # QThread.run
@@ -103,52 +108,59 @@ class LoginWorker(QThread):
             self.login_result.emit(
                 False, "pyncm 未安装，扫码登录不可用。请先 pip install pyncm。")
             return
-        # 1. 生成二维码
-        try:
-            unikey, img_bytes = self._qr.generate()
-        except Exception as e:
-            self.login_result.emit(False, f"生成二维码失败：{e}")
-            return
-        if self._cancel_event.is_set():
-            return
-        self.qr_ready.emit(img_bytes)
-        self.qr_status.emit("请使用网易云音乐 APP 扫码")
-        # 2. 轮询
         while not self._cancel_event.is_set():
+            # 1. 生成二维码（点击「重新生成」时 _regen_event 会让当前循环重新生成）
+            self._regen_event.clear()
             try:
-                code, cookies = self._qr.poll(unikey)
+                unikey, img_bytes = self._qr.generate()
             except Exception as e:
-                self.qr_status.emit(f"轮询出错：{e}")
-                # 出错后稍等再继续，避免狂打接口
-                self._sleep_interruptible(2.0)
+                self.login_result.emit(False, f"生成二维码失败：{e}")
+                return
+            if self._cancel_event.is_set():
+                return
+            if self._regen_event.is_set():
                 continue
-            if code == 800:
-                self.qr_status.emit(self.QR_EXPIRE_HINT)
-                self.login_result.emit(False, self.QR_EXPIRE_HINT)
-                return
-            if code == 801:
-                self.qr_status.emit("等待扫描…")
-            elif code == 802:
-                self.qr_status.emit("已扫描，请在手机确认登录")
-            elif code == 803:
-                music_u = cookies.get("Cookie_MUSIC_U", "")
-                csrf = cookies.get("Cookie___csrf", "")
-                if music_u and csrf:
-                    try:
-                        self._store.save(music_u, csrf)
-                    except Exception as e:
-                        self.login_result.emit(False, f"保存 Cookie 失败：{e}")
-                        return
-                    self.qr_status.emit("登录成功")
-                    self.login_result.emit(True, "登录成功")
+            self.qr_ready.emit(img_bytes)
+            self.qr_status.emit("请使用网易云音乐 APP 扫码")
+            # 2. 轮询
+            while not self._cancel_event.is_set() and not self._regen_event.is_set():
+                try:
+                    code, cookies = self._qr.poll(unikey)
+                except Exception as e:
+                    self.qr_status.emit(f"轮询出错：{e}")
+                    # 出错后稍等再继续，避免狂打接口
+                    self._sleep_interruptible(2.0)
+                    continue
+                if self._cancel_event.is_set() or self._regen_event.is_set():
+                    break
+                if code == 800:
+                    self.qr_status.emit(self.QR_EXPIRE_HINT)
+                    self.login_result.emit(False, self.QR_EXPIRE_HINT)
+                    return
+                if code == 801:
+                    self.qr_status.emit("等待扫描…")
+                elif code == 802:
+                    self.qr_status.emit("已扫描，请在手机确认登录")
+                elif code == 803:
+                    music_u = cookies.get("Cookie_MUSIC_U", "")
+                    csrf = cookies.get("Cookie___csrf", "")
+                    if music_u and csrf:
+                        try:
+                            self._store.save(music_u, csrf)
+                        except Exception as e:
+                            self.login_result.emit(False, f"保存 Cookie 失败：{e}")
+                            return
+                        self.qr_status.emit("登录成功")
+                        self.login_result.emit(True, "登录成功")
+                    else:
+                        self.login_result.emit(False, "登录成功但未拿到 Cookie")
+                    return
                 else:
-                    self.login_result.emit(False, "登录成功但未拿到 Cookie")
-                return
-            else:
-                self.qr_status.emit(f"未知状态：{code}")
-            self._sleep_interruptible(self.POLL_INTERVAL)
+                    self.qr_status.emit(f"未知状态：{code}")
+                self._sleep_interruptible(self.POLL_INTERVAL)
         # 主动取消
-        self.qr_status.emit("已取消")
+        if self._cancel_event.is_set():
+            self.qr_status.emit("已取消")
 
     # ------------------------------------------------------------------
     # 密码模式
@@ -225,4 +237,4 @@ class LoginWorker(QThread):
             remaining = end - time.time()
             if remaining <= 0:
                 return
-            self._cancel_event.wait(min(0.5, remaining))
+            (self._cancel_event if self._mode == "pwd" else self._regen_event).wait(min(0.5, remaining))
