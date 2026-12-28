@@ -75,6 +75,38 @@ class InnoScriptTest(unittest.TestCase):
         self.assertNotIn("NCMPUPDATE", script)
 
 
+class ManualUpdateFlowTest(unittest.TestCase):
+    """更新流程只下载 exe、交给用户手动安装，绝不自动替换或拉起安装程序。"""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def _main_window_source(self):
+        return (self.ROOT / "app" / "ui" / "main_window.py").read_text(encoding="utf-8")
+
+    def test_downloaded_setup_is_not_launched_or_applied(self):
+        source = self._main_window_source()
+        start = source.index("    def _on_update_downloaded(")
+        end = source.index("    def _on_schedule_cloud_finished(", start)
+        body = source[start:end]
+        self.assertNotIn("launch_installer(", body, "下载完不能自动拉起安装程序")
+        self.assertNotIn("quit_app", body, "下载完不能退出程序")
+        self.assertNotIn("_force_quit", body, "下载完不能改退出行为")
+        self.assertIn("打开所在文件夹", body)
+        self.assertIn("手动双击", body)
+        self.assertIn("zip", body, "要提示便携 zip 版手动复制替换")
+
+    def test_update_dialog_only_promises_download(self):
+        source = self._main_window_source()
+        self.assertIn('yes="下载安装程序"', source)
+        self.assertNotIn('yes="下载并安装"', source)
+        self.assertNotIn("正在安装并重启", source)
+
+    def test_setup_is_the_only_auto_download_asset(self):
+        self.assertEqual(updater.SETUP_ASSET_NAME, "ncmp-setup.exe")
+        self.assertIn(".zip", updater.DESKTOP_ASSET_NAME)
+        self.assertIn(updater.DESKTOP_ASSET_NAME, updater.__doc__ or "")
+
+
 class PathTest(unittest.TestCase):
     def test_install_dir_is_str(self):
         self.assertIsInstance(updater.install_dir(), str)

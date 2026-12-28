@@ -4,8 +4,8 @@
 ; 产物：installer\Output\ncmp-setup.exe
 ; 源码目录里的 dist\ncmp desktop\ 需要先用 PyInstaller 打好（build.bat / CI）。
 ;
-; 用法：用户在应用里点「下载并安装」后由程序下载本安装程序并打开向导，
-; 再由用户在向导里点「下一步」完成安装（程序不会静默替换文件）。
+; 用法：用户在应用里点「下载安装程序」后由程序下载本安装程序并提示保存位置，
+; 再由用户手动双击运行本安装程序、在向导里点「下一步」完成安装（程序不会替换文件）。
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
