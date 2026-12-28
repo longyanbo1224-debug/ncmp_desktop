@@ -698,7 +698,8 @@ class MainWindow(QMainWindow):
                 self, "发现新版本",
                 f"ncmp desktop 有新版本 {version}（当前 v{__version__}）。\n"
                 f"{notes}"
-                "点「下载并安装」会自动下载新包、替换当前版本并重启。",
+                "点「下载并安装」会下载新版的安装程序（ncmp-setup.exe），"
+                "下载完成后由你打开安装向导，按提示完成安装。",
                 yes="下载并安装", no="以后再说", default_no=False):
             self._start_update(version)
         try:
@@ -751,39 +752,37 @@ class MainWindow(QMainWindow):
             "可以在「关于」页打开下载页手动下载替换。")
 
     def _on_update_downloaded(self, path: str) -> None:
+        """安装程序下载完了：交给用户确认后打开安装向导，程序不自己替换文件。"""
         worker = self._update_download_worker
         self._update_download_worker = None
+        self._close_update_progress()
         if not updater.validate_setup(path):
-            self._close_update_progress()
             dialogs.error(
                 self, "更新失败",
                 "下载的安装程序不完整，请重试或到下载页手动下载。")
             return
         version = str(getattr(self, "_update_target_version", "") or "")
-        # 安装程序会通过 Restart Manager 请本进程让路：这期间关窗口要真退出，不能缩到托盘
-        self._force_quit = True
-        if not updater.launch_installer(path, version=version):
-            self._force_quit = False
-            self._close_update_progress()
-            dialogs.error(
-                self, "更新失败",
-                "无法启动安装程序，请到下载页手动下载替换。")
-            return
-        # 换成「正在安装」状态再退出：用户得知道接下来是在装、不是卡住了
-        dialog = getattr(self, "_update_progress_dialog", None)
-        if dialog is not None:
-            try:
-                dialog.set_installing()
-            except Exception:
-                pass
-        # 等下载线程彻底退出，免得退出应用时 QThread 还活着
         if worker is not None:
             try:
                 worker.wait(3000)
             except Exception:
                 pass
-        # 留半秒让「正在安装并重启」露个脸，再退出交给安装脚本替换目录
-        QTimer.singleShot(600, self.quit_app)
+        if not dialogs.confirm(
+                self, "下载完成",
+                f"新版本 {version} 的安装程序已下载。\n\n"
+                "点「立即安装」将退出当前程序并打开安装向导，按向导提示完成安装；\n"
+                f"点「稍后」则不安装，安装程序保存在：\n{path}",
+                yes="立即安装", no="稍后", default_no=False):
+            return
+        # 安装向导要先替换正在运行的 exe：退出前把窗口关闭行为设成强制退出
+        self._force_quit = True
+        if not updater.launch_installer(path):
+            self._force_quit = False
+            dialogs.error(
+                self, "更新失败",
+                f"无法打开安装程序：\n{path}\n请手动双击运行。")
+            return
+        QTimer.singleShot(300, self.quit_app)
 
     def _on_schedule_cloud_finished(self, ok: bool, msg: str) -> None:
         """云端 worker 完成 → 托盘通知（定时 + 手动都走这条）。"""

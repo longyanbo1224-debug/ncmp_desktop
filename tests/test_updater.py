@@ -1,7 +1,6 @@
-"""桌面端自更新安装的测试：安装程序地址、校验、静默安装参数与结果文件。"""
+"""桌面端更新安装的测试：安装程序地址、校验、手动打开安装向导。"""
 import os
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -42,26 +41,13 @@ class ValidateSetupTest(unittest.TestCase):
         self.assertFalse(updater.validate_setup("/no/such/setup.exe"))
 
 
-class InstallerArgsTest(unittest.TestCase):
-    def test_silent_update_args(self):
-        args = updater.installer_args()
-        for flag in ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
-                     "/CLOSEAPPLICATIONS", "/NCMPUPDATE=1"):
-            self.assertIn(flag, args)
-        self.assertFalse(any(a.startswith("/NCMPVERSION=") for a in args))
-
-    def test_version_is_passed_through(self):
-        self.assertIn("/NCMPVERSION=v1.3.0", updater.installer_args("v1.3.0"))
-
-
 class LaunchInstallerTest(unittest.TestCase):
-    def test_launches_setup_from_temp_dir(self):
+    def test_opens_interactive_wizard_without_silent_args(self):
         path = r"C:\tmp\ncmp-setup.exe"
         with mock.patch.object(updater.subprocess, "Popen") as popen:
-            self.assertTrue(updater.launch_installer(path, version="v1.3.0"))
+            self.assertTrue(updater.launch_installer(path))
         cmd = popen.call_args.args[0]
-        self.assertEqual(cmd[0], path)
-        self.assertIn("/NCMPVERSION=v1.3.0", cmd)
+        self.assertEqual(cmd, [path], "安装程序要直接打开向导，不能传静默参数")
         self.assertEqual(popen.call_args.kwargs["cwd"], tempfile.gettempdir())
 
     def test_spawn_error_returns_false(self):
@@ -70,7 +56,7 @@ class LaunchInstallerTest(unittest.TestCase):
 
 
 class InnoScriptTest(unittest.TestCase):
-    """installer/ncmp.iss 要和 updater 的参数、结果文件名对得上。"""
+    """installer/ncmp.iss 要和发布流程对得上。"""
 
     ISS = Path(__file__).resolve().parent.parent / "installer" / "ncmp.iss"
 
@@ -83,57 +69,10 @@ class InnoScriptTest(unittest.TestCase):
         self.assertIn("Source: \"..\\dist\\ncmp desktop\\*\"", script)
         self.assertIn("OutputBaseFilename=ncmp-setup", script)
 
-    def test_script_matches_updater_contract(self):
+    def test_script_is_interactive_only(self):
         script = self._script()
-        self.assertIn("/NCMPUPDATE=", script)
-        self.assertIn("/NCMPVERSION=", script)
-        self.assertIn(updater.RESULT_NAME, script)
-
-    def test_script_restarts_app_only_in_update_mode(self):
-        script = self._script()
-        self.assertIn("Check: IsSilentUpdate", script)
-        self.assertIn("function IsSilentUpdate(): Boolean;", script)
-
-
-class ConsumeResultTest(unittest.TestCase):
-    def setUp(self):
-        import json
-        self.json = json
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.path = os.path.join(self.tmp.name, updater.RESULT_NAME)
-        self.patch = mock.patch.object(updater, "result_path", return_value=self.path)
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
-
-    def _write(self, payload):
-        Path(self.path).write_text(self.json.dumps(payload), encoding="utf-8")
-
-    def test_reads_and_deletes_success_result(self):
-        self._write({"ok": True, "version": "v1.3.0", "error": ""})
-        result = updater.consume_result()
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["version"], "v1.3.0")
-        self.assertFalse(os.path.exists(self.path), "结果读一次就该删掉")
-        self.assertIsNone(updater.consume_result())
-
-    def test_reads_failure_result(self):
-        self._write({"ok": False, "version": "v1.3.0", "error": "安装程序未能完成替换"})
-        result = updater.consume_result()
-        self.assertFalse(result["ok"])
-        self.assertIn("安装程序未能完成替换", result["error"])
-
-    def test_missing_or_broken_returns_none(self):
-        self.assertIsNone(updater.consume_result())
-        Path(self.path).write_text("{broken", encoding="utf-8")
-        self.assertIsNone(updater.consume_result())
-
-    def test_stale_result_is_ignored(self):
-        self._write({"ok": True, "version": "v1.3.0", "error": ""})
-        old = time.time() - updater._RESULT_TTL - 60
-        os.utime(self.path, (old, old))
-        self.assertIsNone(updater.consume_result())
-        self.assertFalse(os.path.exists(self.path))
+        self.assertNotIn("VERYSILENT", script)
+        self.assertNotIn("NCMPUPDATE", script)
 
 
 class PathTest(unittest.TestCase):
