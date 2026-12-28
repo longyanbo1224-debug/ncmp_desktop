@@ -124,6 +124,17 @@ class TestLedgerCurve(unittest.TestCase):
         self.assertTrue(any("1 首没记周次，无法核对" in t for t in texts))
         self.assertTrue(any("五档随机对照" in t for t in texts[cumulative:]))
 
+    def test_destroyed_page_does_not_run_pending_settlement_timer(self):
+        """页面销毁后残留的定时回调不能再跑：会在死掉的页面上起 QThread，Qt 直接 abort。"""
+        import gc
+        import app.ui.pages.ledger_page as ledger_module
+
+        page = ledger_module.LedgerPage()
+        del page
+        gc.collect()
+        for _ in range(50):
+            self.app.processEvents()
+
     def test_settlement_reads_default_trial_path(self):
         import app.ui.pages.ledger_page as ledger_module
         from unittest.mock import patch

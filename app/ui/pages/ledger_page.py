@@ -315,7 +315,12 @@ class LedgerPage(QWidget):
         # 延迟到事件循环空转时再起线程：refresh() 可能在页面还没 show、对象树还在
         # 搭建的过程中被调用，直接 start() 会在析构时留下 "QThread: Destroyed while
         # thread is still running"（Qt 会直接 abort 进程）。
-        QTimer.singleShot(0, self._load_settlement)
+        # 定时器挂在页面上而不是 singleShot：页面销毁时定时器跟着走，不会事后回调
+        # 已经没了的页面。
+        self._settle_timer = QTimer(self)
+        self._settle_timer.setSingleShot(True)
+        self._settle_timer.timeout.connect(self._load_settlement)
+        self._settle_timer.start(0)
 
         outer.addWidget(self._history_section)
     def _stat_block(self, label: str, value: str) -> QWidget:
@@ -368,7 +373,7 @@ class LedgerPage(QWidget):
         # 结算快照同样推迟到事件循环空转时再读，避免与页面搭建期抢线程。
         if not self._settle_scheduled:
             self._settle_scheduled = True
-            QTimer.singleShot(0, self._load_settlement)
+            self._settle_timer.start(0)
 
         if total:
             self._subtitle.setText(
