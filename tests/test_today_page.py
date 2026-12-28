@@ -99,7 +99,7 @@ class TestTodayPage(unittest.TestCase):
         self.assertTrue(page._detail.isHidden())
 
     def test_detail_cards_align_with_right_rail(self):
-        """运行详情的步骤/日志都是圆角卡片，右卡与上方右栏同宽、同右边界。"""
+        """日志占左侧宽区，任务步骤收成右卡，右卡与上方右栏同宽、同右边界。"""
         from app.ui.widgets.card import Card
         from app.ui.pages import task_page as mod
 
@@ -108,10 +108,21 @@ class TestTodayPage(unittest.TestCase):
         cards = [lay.itemAt(i).widget() for i in range(lay.count())]
         self.assertEqual(len(cards), 2)
         self.assertTrue(all(isinstance(c, Card) for c in cards))
-        self.assertIn(page._step_list, cards[0].findChildren(type(page._step_list)))
-        self.assertIn(page._log_view, cards[1].findChildren(type(page._log_view)))
+        self.assertIn(page._log_view, cards[0].findChildren(type(page._log_view)))
+        self.assertIn(page._step_list, cards[1].findChildren(type(page._step_list)))
         self.assertEqual(cards[1].width(), mod._RAIL_WIDTH)
         self.assertEqual(page._build_rail().width(), cards[1].width())
+        self.assertGreater(cards[0].width(), cards[1].width())
+        # 窄栏里三列表格会挤到只剩省略号，步骤列表要用紧凑模式
+        tree = page._step_list._tree
+        self.assertTrue(tree.header().isHidden())
+        self.assertTrue(tree.isColumnHidden(2))
+
+    def test_detail_height_can_shrink_in_short_window(self):
+        """运行详情不能固定高度，否则会把页面撑出可视区、看不到卡片下边圆角。"""
+        page = self._page()
+        self.assertLess(page._detail.minimumHeight(), 260)
+        self.assertGreater(page._detail.maximumHeight(), 1000)
 
     def test_loads_today_from_track_log(self):
         """今天已经评过、再打开程序时，曲目表必须是今天评过的那些。

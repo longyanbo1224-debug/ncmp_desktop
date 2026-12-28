@@ -1453,8 +1453,11 @@ class SettingsPage(QWidget):
         不再往页面里塞长文案，避免把下方四个输入框挤小。
         """
         title = "GitHub 同步成功" if ok else "GitHub 同步失败"
+        # 同步结果由多条明细拼成（Cookie / 邮件 / 任务参数 / workflow），
+        # 3 秒不够读完；按正文字数延长，上限 12 秒，也可点「知道了」立即关。
+        timeout_ms = max(5000, min(12000, 3000 + len(msg) * 60))
         toast_widget.show(
-            title, msg, timeout_ms=3000,
+            title, msg, timeout_ms=timeout_ms,
             action=("知道了", lambda: None),
         )
 

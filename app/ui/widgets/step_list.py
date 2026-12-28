@@ -28,8 +28,10 @@ class StepList(QWidget):
         clear() -> 清空
     """
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, compact: bool = False) -> None:
+        """``compact``：放进窄栏时隐藏表头与第 2 列，靠图标+简短状态文字表达。"""
         super().__init__(parent)
+        self._compact = compact
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(theme.SP_2)
@@ -48,6 +50,9 @@ class StepList(QWidget):
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        if compact:
+            header.hide()
+            self._tree.setColumnHidden(2, True)
         self._layout.addWidget(self._title)
 
         # 空状态和树放进一个 QStackedWidget 互换：
@@ -99,9 +104,13 @@ class StepList(QWidget):
         if parent is None:
             # 没有正在跑的步骤，挂在临时根节点
             parent = self._ensure_misc_parent()
+        progress = f"{done}/{total}" if total else str(done)
+        if self._compact and score:
+            # 紧凑模式隐藏了第 2 列，分数并进第 1 列，别把信息丢掉
+            progress = f"{progress} · {score} 分"
         child = QTreeWidgetItem(parent, [
             song,
-            f"{done}/{total}" if total else str(done),
+            progress,
             f"{score} 分" if score else "",
         ])
         child.setData(0, Qt.UserRole, "song")

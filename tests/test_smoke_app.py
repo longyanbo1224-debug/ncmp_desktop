@@ -68,6 +68,24 @@ class TestPagesConstruct(unittest.TestCase):
         center = image.pixelColor(image.width() // 2, image.height() // 2)
         self.assertEqual(center.alpha(), 255, f"中心像素透明: {center.name()}")
 
+    def test_long_toast_body_is_fully_visible(self):
+        """GitHub 同步结果由多条明细拼成，长文本不能被气泡裁掉。"""
+        from app.ui.widgets.toast import Toast
+
+        body = "；".join([
+            "Cookie 已同步到 GitHub Secrets（Cookie_MUSIC_U + Cookie___csrf）",
+            "邮件配置已同步到 GitHub Secrets（NOTIFY_EMAIL, EMAIL_PASSWORD）",
+            "任务参数已同步到 GitHub Secrets（FULL_EXTRA_TASKS）",
+            "完整 workflow 已同步到 .github/workflows/ncmp.yml",
+        ])
+        toast = Toast("GitHub 同步成功", body, action=("知道了", lambda: None))
+        toast.show_at_corner()
+        label = toast._body_label
+        self.assertGreaterEqual(
+            label.height(), label.heightForWidth(label.width()),
+            "正文标签高度不够，长文本会被裁掉")
+        self.assertGreater(toast.height(), 120)
+
 
 class TestTrackLog(unittest.TestCase):
     def _log(self):

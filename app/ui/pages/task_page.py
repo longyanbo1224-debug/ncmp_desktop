@@ -300,27 +300,31 @@ class TaskPage(QWidget):
         return rail
 
     def _build_detail(self) -> QWidget:
-        """运行详情：步骤与日志两张次卡，右卡与上方右栏同宽、左右边缘对齐。"""
+        """运行详情：日志占左侧宽区，任务步骤收成右侧窄栏（与上方右栏同宽对齐）。
+
+        不设固定高度：窗口偏矮时交给外层布局压缩，否则页面会被撑出可视区，
+        两张卡片下边的圆角就看不见了。
+        """
         card_margins = (theme.SP_3, theme.SP_4, theme.SP_3, theme.SP_4)
         wrapper = QWidget()
-        wrapper.setFixedHeight(260)
+        wrapper.setMinimumHeight(180)
         lay = QHBoxLayout(wrapper)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(theme.SP_4)
 
-        step_card = Card(margins=card_margins)
-        self._step_list = StepList()
-        step_card.body.addWidget(self._step_list)
-        lay.addWidget(step_card, 1)
-
         log_card = Card(margins=card_margins)
-        log_card.setFixedWidth(_RAIL_WIDTH)
         log_title = QLabel("日志")
         log_title.setObjectName("sectionHeading")
         log_card.body.addWidget(log_title)
         self._log_view = LogView()
         log_card.body.addWidget(self._log_view, 1)
-        lay.addWidget(log_card, 0)
+        lay.addWidget(log_card, 1)
+
+        step_card = Card(margins=card_margins)
+        step_card.setFixedWidth(_RAIL_WIDTH)
+        self._step_list = StepList(compact=True)
+        step_card.body.addWidget(self._step_list)
+        lay.addWidget(step_card, 0)
         return wrapper
 
     # ------------------------------------------------------------------

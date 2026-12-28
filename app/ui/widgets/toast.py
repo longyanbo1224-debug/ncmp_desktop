@@ -27,7 +27,7 @@ from app.ui.icons import create_app_icon
 
 _MARGIN = 16          # 距屏幕右下角的边距
 _GAP = 10             # 气泡之间的间距
-_WIDTH = 340
+_WIDTH = 420
 _TIMEOUT_MS = 5000
 _FADE_MS = 160
 
@@ -85,6 +85,8 @@ class Toast(QWidget):
         body_label.setObjectName("toastBody")
         body_label.setWordWrap(True)
         text_col.addWidget(body_label)
+        #: 长文本要按实际列宽重算高度（见 show_at_corner）
+        self._body_label = body_label
 
         row.addLayout(text_col, 1)
 
@@ -120,6 +122,18 @@ class Toast(QWidget):
     def show_at_corner(self) -> None:
         """放到屏幕右下角，已存在的通知依次往上叠。"""
         self.adjustSize()
+        # QLabel 开了 wordWrap 之后，sizeHint 不会按实际列宽换算高度，
+        # 长文本（例如 GitHub 同步的多条结果）会被裁掉只显示前几行。
+        # 先 show 让布局把固定宽度分给各列，再按正文的**实际列宽**求所需高度。
+        # show() 是幂等的，后面还会再调用一次；此时窗口还没定位，但同一轮
+        # 事件循环内不会绘制，不会看到闪烁。
+        self.show()
+        label = getattr(self, "_body_label", None)
+        if label is not None:
+            needed = label.heightForWidth(label.width())
+            if needed > label.height():
+                label.setMinimumHeight(needed)
+                self.adjustSize()
         geo = self._available_geometry()
         y = geo.bottom() - self.height() - _MARGIN
         for other in Toast._active:
