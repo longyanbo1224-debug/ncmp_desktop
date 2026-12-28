@@ -164,6 +164,52 @@ class SettlementTests(unittest.TestCase):
         self.assertIn("五档对照累计", format_week("9-4", report, other))
         self.assertNotIn("五档对照累计", format_week("9-4", report, trial))
 
+    # ---- 五档对照的当日记录来自 trial_progress.json ----
+    def _trial_state(self, days):
+        from core import trial_progress as tp
+        salt = self.progress.salt
+        return {"version": 1, "salt": salt.hex(),
+                "owner": tp.fingerprint(salt, "7"), "days": days, "weeks": {}}
+
+    def _full_day(self, key, week=None):
+        from core.experiment import TRIAL_TAG
+        from core import trial_progress as tp
+        salt = self.progress.salt
+        ratings = {}
+        for arm in (1, 2, 3, 4, 5):
+            ref = tp.fingerprint(salt, arm)
+            ratings[ref] = [ref, arm, False, TRIAL_TAG]
+            for n in range(3):
+                extra_key = arm * 100 + n
+                ref = tp.fingerprint(salt, extra_key)
+                ratings[ref] = [ref, arm, True, TRIAL_TAG]
+        day = {"ratings": ratings, "extra": 0, "observed": []}
+        if week:
+            day["week"] = week
+        return key, day
+
+    def _summarize_view(self, days):
+        from core import trial_progress as tp
+        view = tp.SettlementView.from_state(tp.load_state(json.dumps(
+            self._trial_state(dict(days)))))
+        report = dict(self.report, evaluation=stats(20, 0), accurateWorks=[])
+        return view, weekly_summary(view, "9-4", report)
+
+    def test_weekly_summary_reads_the_week_from_the_trial_view(self):
+        _, summary = self._summarize_view([self._full_day("2026-01-01", "9-4")])
+        self.assertEqual(summary["tracked"], 20)
+        self.assertEqual(summary["trial"]["unmatched"], 0)
+        self.assertEqual(summary["groups"]["1"], [0, 4])
+        self.assertTrue(valid_report(summary))
+
+    def test_day_without_week_is_not_counted(self):
+        days = [self._full_day("2026-01-01", "9-4"),
+                self._full_day("2026-01-02")]  # 升级前记下的日子没有周次
+        view, summary = self._summarize_view(days)
+        self.assertIsNone(view.days["2026-01-02"]["week"])
+        self.assertEqual(summary["tracked"], 20)
+        self.assertEqual(summary["groups"]["1"], [0, 4])
+
     # ---- update_weekly 六条文案分支 ----
     def test_branch_1_missing_settlement_week(self):
         # 「评分已核对，但未能读取结算周次。」

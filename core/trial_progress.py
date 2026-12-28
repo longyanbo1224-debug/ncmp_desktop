@@ -69,8 +69,10 @@ def _valid_day(day: Any) -> bool:
     if not isinstance(day, dict):
         return False
     fields = {"ratings", "extra"}
-    optional = {"pending", "observed"}
+    optional = {"pending", "observed", "week"}
     if not fields <= day.keys() <= fields | optional:
+        return False
+    if "week" in day and not (isinstance(day["week"], str) and _WEEK.fullmatch(day["week"])):
         return False
     ratings, pending = day["ratings"], day.get("pending")
     if not (_count(day["extra"]) and isinstance(ratings, dict)
@@ -254,18 +256,26 @@ class Progress:
     def ref(self, work) -> str:
         return fingerprint(self.salt, (work or {}).get("id"))
 
-    def begin(self) -> TrialSession:
-        """开始（或续跑）今天：没有当日条目就建一份空的。"""
+    def begin(self, week: Optional[str] = None) -> TrialSession:
+        """开始（或续跑）今天：没有当日条目就建一份空的；拿到合法周次时记到当日。"""
         self.check_date()
+        changed = False
         if self.day is None:
             self.day = self.days[self.date.isoformat()] = {
                 "ratings": {}, "extra": 0, "observed": []}
+            changed = True
+        if isinstance(week, str) and _WEEK.fullmatch(week) and self.day.get("week") != week:
+            self.day["week"] = week
+            changed = True
+        if changed:
             self.save()
         return TrialSession(self, self.date.isoformat())
 
+    def settlement_view(self) -> "SettlementView":
+        return SettlementView(self)
+
     def trial_totals(self) -> Optional[dict]:
-        return combine_trials(self.data.get("five_star_archive"),
-                              *(r.get("trial") for r in self.weeks.values()))
+        return _trial_totals(self.data)
 
     def remember_week(self, week: str, report: Optional[dict] = None) -> None:
         """记一份周结算；淘汰最旧一周时把它的实验汇总并进归档。"""
@@ -331,3 +341,38 @@ class Progress:
                 self.day["extra"] = max(self.day["extra"], len(observed))
         self.save()
         return bool(accepted)
+
+
+def _trial_totals(data: dict) -> Optional[dict]:
+    """归档加上各周实验汇总，得到五档对照的累计结果。"""
+    return combine_trials(data.get("five_star_archive"),
+                          *(r.get("trial") for r in data["weeks"].values()))
+
+
+class SettlementView:
+    """给周结算用的只读形状：条目去掉 ref 前缀，旧日子的周次为 None；写回仍落到原文件。"""
+
+    def __init__(self, progress: Optional["Progress"] = None, data: Optional[dict] = None):
+        self._progress = progress
+        self.salt = progress.salt if progress is not None else bytes.fromhex(data["salt"])
+        self.weeks = progress.weeks if progress is not None else data["weeks"]
+        self.data = progress.data if progress is not None else data
+        raw_days = progress.days if progress is not None else data["days"]
+        self.days = {
+            key: {**day, "week": day.get("week"),
+                  "ratings": {ref: entry[1:] for ref, entry in day["ratings"].items()}}
+            for key, day in raw_days.items()}
+
+    @classmethod
+    def from_state(cls, data: dict) -> "SettlementView":
+        """账本页只读展示用：按文件内容构造，不拿锁、也不校验账号。"""
+        return cls(data=data)
+
+    def remember_week(self, week, report=None):
+        self._progress.remember_week(week, report)
+
+    def save(self):
+        self._progress.save()
+
+    def trial_totals(self):
+        return _trial_totals(self.data)

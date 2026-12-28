@@ -51,9 +51,10 @@ class _PointsWorker(QThread):
         self.done.emit(points)
 
 class _SettlementWorker(QThread):
-    """在后台读本地进度文件，汇总上一周的结算核对结果。
+    """在后台读五档对照的进度文件，汇总累计结果与上一周的核对明细。
 
     只读本地文件、不联网，但文件可能上百 KB，照样放后台，别卡界面。
+    这里不拿进度锁：账本只是看一眼，不能挡住正在跑的任务。
     """
 
     done = Signal(dict)
@@ -61,16 +62,17 @@ class _SettlementWorker(QThread):
     def run(self) -> None:  # noqa: D401
         snapshot = {}
         try:
+            from core import trial_progress
             from core.evaluation import TOTALS, aggregate, format_results, format_trial
-            from core.progress import progress_path, load_state
             from core.settlement import weekly_summary
 
-            path = progress_path()
+            path = trial_progress.default_path()
             if not path.exists():
                 self.done.emit({})
                 return
-            state = load_state(path.read_bytes())
-            weeks = state.get("weeks") or {}
+            state = trial_progress.load_state(path.read_text(encoding="utf-8"))
+            view = trial_progress.SettlementView.from_state(state)
+            weeks = view.weeks
             if not weeks:
                 self.done.emit({})
                 return
@@ -84,17 +86,10 @@ class _SettlementWorker(QThread):
             week = max(weeks, key=order)
             stored = weeks[week]
 
-            class _Local:
-                """weekly_summary 只需要 days / salt 两个属性。"""
-
-                def __init__(self, data):
-                    self.days = data.get("days") or {}
-                    self.salt = bytes.fromhex(data["salt"])
-
             raw = {"evaluation": {key: stored[key] for key in TOTALS if key in stored}}
             if len(raw["evaluation"]) == len(TOTALS):
                 try:
-                    raw_summary = weekly_summary(_Local(state), week, raw)
+                    raw_summary = weekly_summary(view, week, raw)
                     stored = {**stored, **{k: v for k, v in raw_summary.items()
                                            if k not in ("groups", "replay", "trial")}}
                 except Exception:
@@ -102,6 +97,10 @@ class _SettlementWorker(QThread):
 
             result = aggregate({week: stored})
             total = result["evaluateCount"]
+            totals = view.trial_totals()
+            # 升级前记下的日子没有周次，周结算对不上它们，只能明说「无法核对」。
+            unchecked = sum(len(day["ratings"]) for day in view.days.values()
+                            if not day.get("week"))
             snapshot = {
                 "week": week,
                 "tracked": int(stored.get("tracked") or 0),
@@ -115,6 +114,9 @@ class _SettlementWorker(QThread):
                 "candidates": result["candidates"],
                 "results_text": format_results(result),
                 "trial_text": format_trial(result["trial"]) if "trial" in result else "",
+                "cumulative_text": (format_trial(totals, title="五档对照累计")
+                                    if totals else ""),
+                "unchecked": unchecked,
             }
         except Exception:
             snapshot = {}
@@ -500,8 +502,8 @@ class LedgerPage(QWidget):
         # 进度文件不存在时直接判空：这种情况没必要起线程，也避免空转的 QThread
         # 在页面销毁时还活着。
         try:
-            from core.progress import progress_path
-            exists = progress_path().exists()
+            from core.trial_progress import default_path
+            exists = default_path().exists()
         except Exception:
             exists = False
         if not exists:
@@ -531,6 +533,12 @@ class LedgerPage(QWidget):
             self._settle_title.setText(f"周结算核对 · 第 {period} 期第 {number} 周")
         except Exception:
             pass
+
+        # 累计放最上面：单周只有几十首，命中率波动能到 ±9 个百分点，累计更值得看。
+        cumulative_text = str(snapshot.get("cumulative_text") or "")
+        if cumulative_text:
+            self._settle_lay.addWidget(self._block_text(cumulative_text))
+            self._settle_lay.addWidget(self._block_text("上周明细"))
 
         for label, value in (
             ("评定数", f"{snapshot.get('evaluate', 0)} 首"),
@@ -564,6 +572,11 @@ class LedgerPage(QWidget):
             results_text = str(snapshot.get("results_text") or "")
             if results_text:
                 self._settle_lay.addWidget(self._block_text(results_text))
+
+        unchecked = int(snapshot.get("unchecked") or 0)
+        if unchecked:
+            self._settle_lay.addWidget(self._points_row(
+                "旧记录", f"{unchecked} 首没记周次，无法核对"))
 
     def _block_text(self, text: str) -> QWidget:
         label = QLabel(text)

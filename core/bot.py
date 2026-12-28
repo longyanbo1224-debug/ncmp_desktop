@@ -55,6 +55,9 @@ class MusicPartnerBot:
         #: 失败时的原始异常。run() 会把异常吞掉只返回 False，
         #: 但调用方（TaskWorker）需要异常本身来做失败原因分类。
         self.last_error: Optional[BaseException] = None
+        #: 本次运行读到的「期-周」：开始实验和周结算核对共用，读一次就够。
+        self._home_week: Optional[str] = None
+        self._home_week_read = False
         self.api = {
             "user_info": "https://music.163.com/api/nuser/account/get",
         }
@@ -87,13 +90,16 @@ class MusicPartnerBot:
             # 实验中途降级成普通策略会污染对照。
             trial = self.trial
             self._trial_ctx = None
+            self._trial_progress = None
+            self._home_week = None
+            self._home_week_read = False
             if isinstance(trial, bool):
                 if trial:
                     from core.trial_progress import Progress
                     try:
                         self._trial_ctx = Progress.open(self.account_id)
-                        progress = self._trial_ctx.__enter__()
-                        trial = progress.begin()
+                        self._trial_progress = self._trial_ctx.__enter__()
+                        trial = self._trial_progress.begin(self._settlement_week())
                     except Exception as trial_err:
                         self.logger.error(
                             f"五档对照实验无法开始，本次任务停止：{trial_err}")
@@ -229,6 +235,7 @@ class MusicPartnerBot:
             self._step(self._current_step, "failed")
             return False
         finally:
+            self._trial_progress = None
             ctx = getattr(self, "_trial_ctx", None)
             if ctx is not None:
                 self._trial_ctx = None
@@ -237,32 +244,56 @@ class MusicPartnerBot:
                 except Exception as release_err:
                     self.logger.warning(f"释放实验进度锁失败: {release_err}")
 
+    def _settlement_week(self) -> Optional[str]:
+        """从合伙人首页取当前「期-周」；取不到只记警告，返回 None。"""
+        if self._home_week_read:
+            return self._home_week
+        self._home_week_read = True
+        try:
+            from core.partner import PartnerReader
+            home = PartnerReader(self.session).read("home")
+            if isinstance(home, dict) and isinstance(home.get("integral"), dict):
+                period, week = home.get("period"), home.get("week")
+                if (type(period) is int and 1 <= period <= 9999
+                        and type(week) is int and 1 <= week <= 4):
+                    self._home_week = f"{period}-{week}"
+        except Exception as week_err:
+            self.logger.warning(f"读取当前结算周次失败，今日记录将无法参与周结算核对: {week_err}")
+            return None
+        if self._home_week is None:
+            self.logger.warning("未读到当前结算周次，今日记录将无法参与周结算核对。")
+        return self._home_week
+
     def _weekly_settlement(self) -> None:
         """核对上一周结算。异常由 run() 捕获，只记日志，不影响本次任务结果。"""
         from core.partner import PartnerReader
-        from core.progress import Progress
         from core.settlement import update_weekly
+        from core import trial_progress
         from core.utils.notification import NotificationService
 
         if not self.account_id:
             return
-        reader = PartnerReader(self.session)
-        home = reader.read("home")
-        if not (isinstance(home, dict) and isinstance(home.get("integral"), dict)):
+        current = self._settlement_week()
+        if current is None:
             return
-        period, week = home.get("period"), home.get("week")
-        if not (type(period) is int and 1 <= period <= 9999
-                and type(week) is int and 1 <= week <= 4):
-            return
-        current = f"{period}-{week}"
         notifier = None
         if self.config.get("weekly_report"):
             try:
                 notifier = NotificationService(self.config, self.logger)
             except Exception as notify_err:
                 self.logger.warning(f"周报通知初始化失败: {notify_err}")
-        with Progress.open(self.account_id) as progress:
-            update_weekly(reader, progress, current, self.logger, self.config, notifier)
+        reader = PartnerReader(self.session)
+        progress = getattr(self, "_trial_progress", None)
+        if progress is not None:
+            update_weekly(reader, progress.settlement_view(), current,
+                          self.logger, self.config, notifier)
+            return
+        # 本次没开实验：只有本地已有实验记录时才核对。
+        if not trial_progress.default_path().exists():
+            return
+        with trial_progress.Progress.open(self.account_id) as progress:
+            update_weekly(reader, progress.settlement_view(), current,
+                          self.logger, self.config, notifier)
 
     def _emit_works(self, works) -> None:
         """把今日曲目清单交给界面（每项含 work / score / completed）。

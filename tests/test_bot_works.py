@@ -59,5 +59,66 @@ class TestRememberCompleted(unittest.TestCase):
         self.assertEqual(bot.ledger.marked, [("user", "task", "1", "4")])
 
 
+class _WarnLogger:
+    def __init__(self):
+        self.warnings = []
+
+    def warning(self, message, *args, **kwargs):
+        self.warnings.append(str(message))
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
+class TestSettlementWeek(unittest.TestCase):
+    """当日记录要带上「期-周」；读不到只警告，不能拖垮当天的任务。"""
+
+    def _bot(self):
+        logger = _WarnLogger()
+        bot = MusicPartnerBot(_Config(), logger, None)
+        bot.account_id = "user"
+        return bot, logger
+
+    def test_valid_home_gives_week_and_is_cached(self):
+        from unittest.mock import patch
+        bot, _ = self._bot()
+        home = {"integral": {"score": 1}, "period": 9, "week": 3}
+        with patch("core.partner.PartnerReader") as reader:
+            reader.return_value.read.return_value = home
+            self.assertEqual(bot._settlement_week(), "9-3")
+            self.assertEqual(bot._settlement_week(), "9-3")
+        self.assertEqual(reader.return_value.read.call_count, 1)
+
+    def test_read_failure_only_warns(self):
+        from unittest.mock import patch
+        bot, logger = self._bot()
+        with patch("core.partner.PartnerReader") as reader:
+            reader.return_value.read.side_effect = OSError("网络断了")
+            self.assertIsNone(bot._settlement_week())
+            self.assertIsNone(bot._settlement_week())
+        self.assertEqual(len(logger.warnings), 1)
+        self.assertIn("读取当前结算周次失败", logger.warnings[0])
+
+    def test_missing_week_only_warns(self):
+        from unittest.mock import patch
+        bot, logger = self._bot()
+        with patch("core.partner.PartnerReader") as reader:
+            reader.return_value.read.return_value = {"integral": {}}
+            self.assertIsNone(bot._settlement_week())
+        self.assertEqual(logger.warnings, ["未读到当前结算周次，今日记录将无法参与周结算核对。"])
+
+    def test_no_trial_file_skips_settlement(self):
+        from unittest.mock import patch
+        from core import trial_progress
+        bot, _ = self._bot()
+        with patch("core.partner.PartnerReader") as reader, \
+                patch("core.settlement.update_weekly") as update, \
+                patch.object(trial_progress, "default_path") as path:
+            reader.return_value.read.return_value = {"integral": {}, "period": 9, "week": 3}
+            path.return_value.exists.return_value = False
+            bot._weekly_settlement()
+        update.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

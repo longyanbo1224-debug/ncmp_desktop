@@ -289,5 +289,100 @@ class WeekArchiveTest(unittest.TestCase):
                 ctx.__exit__(None, None, None)
 
 
+class WeekTagTest(unittest.TestCase):
+    """当日条目记下「期-周」，周结算核对才有东西可对。"""
+
+    def _saved_day(self, progress, path):
+        progress.save()
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return saved["days"][progress.date.isoformat()]
+
+    def test_begin_records_week(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, progress, path = fresh_progress(tmp)
+            try:
+                progress.begin("7-2")
+                day = self._saved_day(progress, path)
+            finally:
+                ctx.__exit__(None, None, None)
+            self.assertEqual(day["week"], "7-2")
+
+    def test_begin_without_week_is_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, progress, path = fresh_progress(tmp)
+            try:
+                progress.begin()
+                day = self._saved_day(progress, path)
+            finally:
+                ctx.__exit__(None, None, None)
+            self.assertNotIn("week", day)
+            # 没记周次的旧格式文件照样能读回来
+            self.assertEqual(tp.load_state(path.read_text(encoding="utf-8")),
+                             json.loads(path.read_text(encoding="utf-8")))
+
+    def test_bad_week_is_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, progress, path = fresh_progress(tmp)
+            try:
+                progress.begin("not-a-week")
+                day = self._saved_day(progress, path)
+            finally:
+                ctx.__exit__(None, None, None)
+            self.assertNotIn("week", day)
+
+    def test_bad_week_in_file_is_corruption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, progress, path = fresh_progress(tmp)
+            try:
+                progress.begin("7-2")
+                progress.save()
+            finally:
+                ctx.__exit__(None, None, None)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["days"][progress.date.isoformat()]["week"] = "7"
+            with self.assertRaises(TaskError):
+                tp.load_state(json.dumps(data))
+
+    def test_view_strips_ref_and_keeps_week(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, progress, path = fresh_progress(tmp)
+            try:
+                session = progress.begin("7-2")
+                session.record(101, session.arm_for(False), False)
+                progress.save()
+                view = tp.SettlementView.from_state(
+                    tp.load_state(path.read_text(encoding="utf-8")))
+            finally:
+                ctx.__exit__(None, None, None)
+            today = view.days[progress.date.isoformat()]
+            self.assertEqual(today["week"], "7-2")
+            ref = tp.fingerprint(progress.salt, 101)
+            self.assertEqual(today["ratings"][ref][2], TRIAL_TAG)
+            self.assertEqual(len(today["ratings"][ref]), 3)
+
+    def test_view_marks_day_without_week(self):
+        salt = "a" * 32
+        data = {"version": 1, "salt": salt, "owner": tp.fingerprint(bytes.fromhex(salt), "42"),
+                "days": {"2026-01-01": {"ratings": {}, "extra": 0, "observed": []}},
+                "weeks": {}}
+        view = tp.SettlementView.from_state(tp.load_state(json.dumps(data)))
+        self.assertIsNone(view.days["2026-01-01"]["week"])
+
+    def test_from_state_totals_match_progress(self):
+        from core.experiment import empty_trial
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx, progress, path = fresh_progress(tmp)
+            try:
+                progress.begin("7-2")
+                trial = empty_trial()
+                trial["unmatched"] = 20
+                progress.remember_week("7-1", {"trial": trial})
+                view = tp.SettlementView.from_state(
+                    tp.load_state(path.read_text(encoding="utf-8")))
+            finally:
+                ctx.__exit__(None, None, None)
+            self.assertEqual(view.trial_totals(), progress.trial_totals())
+
+
 if __name__ == "__main__":
     unittest.main()
