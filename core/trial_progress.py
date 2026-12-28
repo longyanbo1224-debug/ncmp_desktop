@@ -69,8 +69,10 @@ def _valid_day(day: Any) -> bool:
     if not isinstance(day, dict):
         return False
     fields = {"ratings", "extra"}
-    optional = {"pending", "observed"}
+    optional = {"pending", "observed", "week"}
     if not fields <= day.keys() <= fields | optional:
+        return False
+    if "week" in day and not (isinstance(day["week"], str) and _WEEK.fullmatch(day["week"])):
         return False
     ratings, pending = day["ratings"], day.get("pending")
     if not (_count(day["extra"]) and isinstance(ratings, dict)

@@ -60,6 +60,18 @@ class LoadStateTest(unittest.TestCase):
             with self.assertRaises(TaskError):
                 tp.load_state(payload)
 
+    def test_week_tag_is_accepted(self):
+        """1.3.0 会给当日记录写「期-周」，1.2.9 必须能读，不能当成损坏。"""
+        salt = "a" * 32
+        day = {"ratings": {"c" * 32: ["c" * 32, 3, False, TRIAL_TAG]},
+               "extra": 0, "observed": [], "week": "75-4"}
+        data = {"version": 1, "salt": salt, "owner": "b" * 32,
+                "days": {"2026-12-28": day}, "weeks": {}}
+        self.assertEqual(tp.load_state(json.dumps(data))["days"]["2026-12-28"]["week"], "75-4")
+        day["week"] = "bad"
+        with self.assertRaises(TaskError):
+            tp.load_state(json.dumps(data))
+
     def test_slot_imbalance_is_corruption(self):
         salt = "a" * 32
         day = {"ratings": {
