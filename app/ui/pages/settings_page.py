@@ -39,6 +39,7 @@ from app.cloud.actions_trigger import ActionsTrigger
 from app.cookie_store import CookieStore
 from app.ui import dialogs, theme
 from app.ui.icons import eye_icon
+from app.ui.widgets import toast as toast_widget
 from app.ui.widgets.card import Card
 from app.ui.widgets.password_edit import PasswordEdit
 from app.workers.cookie_check_worker import CookieCheckWorker
@@ -822,9 +823,6 @@ class SettingsPage(QWidget):
         self._gh_test_btn = test_btn
         test_row.addWidget(test_btn)
         test_row.addStretch(1)
-        self._gh_result_label = QLabel("")
-        self._gh_result_label.setWordWrap(True)
-        test_row.addWidget(self._gh_result_label, 1)
         group_v.addLayout(test_row)
 
         # 云端 cron 表达式（不存本地，每次改 workflow 即同步）
@@ -1450,15 +1448,15 @@ class SettingsPage(QWidget):
         return _text("gh_token"), _text("gh_repo"), _text("workflow_name"), _text("workflow_branch")
 
     def _set_gh_result(self, ok: bool, msg: str) -> None:
-        """把 GitHub 区结果回显到 _gh_result_label（successText/dangerText）。"""
-        if ok:
-            self._gh_result_label.setObjectName("successText")
-            self._gh_result_label.setText(f"✅ {msg}")
-        else:
-            self._gh_result_label.setObjectName("dangerText")
-            self._gh_result_label.setText(f"❌ {msg}")
-        # objectName 改变后需重新 polish 才能套上新样式
-        self._gh_result_label.style().polish(self._gh_result_label)
+        """GitHub 区结果弹右下角 toast（3 秒自动消失，也可点「知道了」手动关）。
+
+        不再往页面里塞长文案，避免把下方四个输入框挤小。
+        """
+        title = "GitHub 同步成功" if ok else "GitHub 同步失败"
+        toast_widget.show(
+            title, msg, timeout_ms=3000,
+            action=("知道了", lambda: None),
+        )
 
     def _set_gh_busy(self, busy: bool) -> None:
         """切换 GitHub 区加载状态：显示/隐藏进度条并禁用相关按钮。"""
@@ -1478,9 +1476,6 @@ class SettingsPage(QWidget):
             return
         self._set_gh_busy(True)
         self._gh_busy_label.setText(message)
-        self._gh_result_label.setObjectName("captionText")
-        self._gh_result_label.setText("")
-        self._gh_result_label.style().polish(self._gh_result_label)
         worker = _GitHubActionWorker(fn, parent=self)
         worker.result_ready.connect(self._on_gh_async_finished)
         self._gh_worker = worker
@@ -1814,8 +1809,7 @@ class SettingsPage(QWidget):
     def _test_github_connection(self) -> None:
         """测试 gh_token + gh_repo 能否访问 GitHub API（GET /repos/{repo}）。
 
-        从表单现填值读取（无需保存），结果在 GitHub 区下方以
-        successText / dangerText 样式显示。
+        从表单现填值读取（无需保存），结果以右下角 toast 显示。
         """
         token = ""
         repo = ""
@@ -1826,9 +1820,7 @@ class SettingsPage(QWidget):
         if isinstance(ctrl_r, QLineEdit):
             repo = ctrl_r.text().strip()
         if not token or not repo:
-            self._gh_result_label.setObjectName("dangerText")
-            self._gh_result_label.setText("❌ 请先填写 gh_token 与 gh_repo")
-            self._gh_result_label.style().polish(self._gh_result_label)
+            self._set_gh_result(False, "请先填写 gh_token 与 gh_repo")
             return
         self._run_gh_async(
             "正在测试连接…",

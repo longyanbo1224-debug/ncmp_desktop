@@ -6,20 +6,20 @@
 
 行为：
 - 无边框、置顶、**不抢焦点**（弹出时不会打断你正在做的事）
-- 5 秒后自动淡出，点一下立刻关掉
+- 默认 5 秒后自动淡出；可点一下气泡、或点「知道了」立刻关掉
 - 多条通知向上堆叠，不会互相盖住
 - 系统关掉窗口动画时不做淡入
 """
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from PySide6.QtCore import (
     QEasingCurve, QPoint, QPropertyAnimation, QRectF, Qt, QTimer,
 )
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
-    QApplication, QHBoxLayout, QLabel, QVBoxLayout, QWidget,
+    QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from app.ui import theme
@@ -39,7 +39,9 @@ class Toast(QWidget):
     _active: List["Toast"] = []
 
     def __init__(self, title: str, body: str,
-                 parent: Optional[QWidget] = None) -> None:
+                 parent: Optional[QWidget] = None,
+                 timeout_ms: int = _TIMEOUT_MS,
+                 action: Optional[tuple[str, Callable[[], None]]] = None) -> None:
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint
                          | Qt.WindowStaysOnTopHint
                          | Qt.WindowDoesNotAcceptFocus)
@@ -51,15 +53,17 @@ class Toast(QWidget):
         self.setObjectName("toastPanel")
         self.setFixedWidth(_WIDTH)
         self.setCursor(Qt.PointingHandCursor)
-        self._build(title, body)
+        self._build(title, body, action)
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.dismiss)
         self._fade: Optional[QPropertyAnimation] = None
+        self._timeout_ms = timeout_ms
 
     # ------------------------------------------------------------------
-    def _build(self, title: str, body: str) -> None:
+    def _build(self, title: str, body: str,
+               action: Optional[tuple[str, Callable[[], None]]]) -> None:
         row = QHBoxLayout(self)
         row.setContentsMargins(theme.SP_4, theme.SP_3, theme.SP_4, theme.SP_3)
         row.setSpacing(theme.SP_3)
@@ -83,6 +87,18 @@ class Toast(QWidget):
         text_col.addWidget(body_label)
 
         row.addLayout(text_col, 1)
+
+        if action is not None:
+            label, callback = action
+            btn = QPushButton(label)
+            btn.setObjectName("secondaryButton")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda: self._run_action(callback))
+            row.addWidget(btn, 0, Qt.AlignBottom)
+
+    def _run_action(self, callback: Callable[[], None]) -> None:
+        self.dismiss()
+        callback()
 
     # ------------------------------------------------------------------
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -115,7 +131,7 @@ class Toast(QWidget):
         self.show()
         self.raise_()
         self._fade_in()
-        self._timer.start(_TIMEOUT_MS)
+        self._timer.start(self._timeout_ms)
 
     @staticmethod
     def _available_geometry():
@@ -188,10 +204,11 @@ class Toast(QWidget):
         super().closeEvent(event)
 
 
-def show(title: str, body: str) -> bool:
+def show(title: str, body: str, *, timeout_ms: int = _TIMEOUT_MS,
+         action: Optional[tuple[str, Callable[[], None]]] = None) -> bool:
     """弹一条通知。失败返回 False，调用方可以降级到系统气泡。"""
     try:
-        toast = Toast(title, body)
+        toast = Toast(title, body, timeout_ms=timeout_ms, action=action)
         toast.show_at_corner()
         return True
     except Exception:
