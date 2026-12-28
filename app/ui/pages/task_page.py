@@ -300,16 +300,17 @@ class TaskPage(QWidget):
         return rail
 
     def _build_detail(self) -> QWidget:
-        """运行详情：步骤树 + 日志（原来的主视角，现在是兜底）。"""
+        """运行详情：步骤树铺满左侧，日志收成右侧 240px 窄栏（同右栏宽）。"""
         wrapper = QWidget()
         lay = QVBoxLayout(wrapper)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(theme.SP_2)
 
-        splitter = QSplitter(Qt.Vertical)
+        splitter = QSplitter(Qt.Horizontal)
         self._step_list = StepList()
         self._log_view = LogView()
         log_pane = QWidget()
+        log_pane.setFixedWidth(_RAIL_WIDTH)
         log_lay = QVBoxLayout(log_pane)
         log_lay.setContentsMargins(0, 0, 0, 0)
         log_lay.setSpacing(theme.SP_1)
@@ -320,7 +321,7 @@ class TaskPage(QWidget):
         splitter.addWidget(self._step_list)
         splitter.addWidget(log_pane)
         splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(1, 0)
         splitter.setChildrenCollapsible(False)
         splitter.setFixedHeight(260)
         lay.addWidget(splitter)
