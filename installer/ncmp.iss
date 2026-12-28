@@ -4,8 +4,9 @@
 ; 产物：installer\Output\ncmp-setup.exe
 ; 源码目录里的 dist\ncmp desktop\ 需要先用 PyInstaller 打好（build.bat / CI）。
 ;
-; 用法：用户在应用里点「下载安装程序」后由程序下载本安装程序并提示保存位置，
-; 再由用户手动双击运行本安装程序、在向导里点「下一步」完成安装（程序不会替换文件）。
+; 用法：用户在应用里点「下载安装程序」后，安装程序被下载到「下载」目录并自动
+; 打开本向导、退出旧程序；用户在向导里点「下一步」完成安装（不静默替换文件）。
+; 卸载时由 [UninstallRun] 先结束可能仍在托盘后台运行的主程序，无需手动先退出。
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -53,3 +54,11 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "启动 {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; 卸载前先结束仍在托盘后台运行的主程序，否则 {app} 中的 exe/dll 被占用，卸载会留下残留
+Filename: "taskkill"; Parameters: "/F /T /IM ""{#AppExeName}"""; Flags: runhidden; RunOnceId: "StopNCMPDesktop"
+
+[UninstallDelete]
+; 清掉安装目录里未被卸载器记录的文件，避免卸载后留下空壳或残留文件
+Type: filesandordirs; Name: "{app}"

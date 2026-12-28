@@ -1,13 +1,13 @@
-"""桌面端更新安装：下载新版安装程序（Inno Setup），交给用户手动安装。
+"""桌面端更新安装：下载新版安装程序（Inno Setup）并打开交互式向导。
 
-**程序不自己替换文件**：点了「下载安装程序」只负责把 ``ncmp-setup.exe``
-下载到本地并告诉用户保存位置，不自动运行、不退出、不替换任何文件；
-是否安装、何时安装完全由用户双击安装程序、在向导里点「下一步」决定。
+**程序不自己替换文件**：点了「下载安装程序」把 ``ncmp-setup.exe`` 下到用户的
+「下载」目录，下载完成后自动打开安装向导并退出旧程序（含托盘后台）；
+替换文件这一步由用户在向导里点「下一步」亲自完成，不做静默安装。
 
 安装程序由 Inno Setup 生成（脚本见 ``installer/ncmp.iss``）：
-    1. 把安装程序下到 ``%TEMP%\\ncmp-setup.exe``；
-    2. 下载完成后弹窗提示路径，可打开所在文件夹；
-    3. 用户手动双击运行安装向导完成升级，向导结束时可选择启动新版。
+    1. 把安装程序下到系统「下载」目录（与浏览器默认下载位置一致）；
+    2. 下载完成后校验文件，拉起安装程序向导，再退出旧程序（含托盘）；
+    3. 用户在向导里点「下一步」完成升级，向导结束时可选择启动新版。
 
 便携版 ``ncmp.desktop.zip`` 不走本模块，始终由用户手动解压并复制到目录替换。
 
@@ -18,6 +18,7 @@ v1.2.9 初版和 v1.3.0 初版的一键更新还是「下载 zip + PowerShell �
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -55,6 +56,25 @@ def setup_download_urls(tag: str) -> list[str]:
     return [f"{mirror.rstrip('/')}/{direct}" for mirror in DOWNLOAD_MIRRORS] + [direct]
 
 
+def downloads_dir() -> str:
+    """用户「下载」目录：优先取系统已知文件夹，取不到退回 ~/Downloads。"""
+    try:
+        from PySide6.QtCore import QStandardPaths
+        path = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
+        if path:
+            return str(Path(path))
+    except Exception:
+        pass
+    return str(Path.home() / "Downloads")
+
+
+def setup_download_path() -> str:
+    """安装程序的保存路径（用户「下载」目录，与浏览器下载位置一致）。"""
+    directory = Path(downloads_dir())
+    directory.mkdir(parents=True, exist_ok=True)
+    return str(directory / SETUP_ASSET_NAME)
+
+
 def is_frozen() -> bool:
     """是否运行在 PyInstaller 打出的 exe 里（只有 exe 版才谈得上自更新）。"""
     return bool(getattr(sys, "frozen", False))
@@ -77,10 +97,9 @@ def validate_setup(path: str) -> bool:
 
 
 def launch_installer(setup_path: str) -> bool:
-    """辅助函数：以交互方式打开安装程序（不加静默参数）。
+    """以交互方式打开安装程序（不加静默参数），由用户在向导里点「下一步」。
 
-    应用内更新流程目前**不自动调用**它——只下载并提示用户手动双击运行。
-    返回值只代表是否成功启动。
+    返回值只代表是否成功启动；文件替换仍由用户亲自操作。
     """
     if sys.platform != "win32":
         return False
