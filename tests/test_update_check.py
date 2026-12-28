@@ -244,5 +244,78 @@ class PopupGuardTest(unittest.TestCase):
         self.assertEqual(self._popped(False, ""), 1)
 
 
+class NotesTest(unittest.TestCase):
+    """更新弹窗里的「更新了什么」简述。"""
+
+    BODY = ("周结算核对改为读实验进度。\n"
+            "\n"
+            "## 修复\n"
+            "\n"
+            "- **周结算核对**：用当日记录的周次对上一周\n"
+            "- **更新弹窗**：显示这次更新了什么\n")
+
+    def test_summary_keeps_intro_and_item_titles(self):
+        text = update_check.summarize_notes(self.BODY)
+        self.assertTrue(text.startswith("周结算核对改为读实验进度"))
+        self.assertIn("· 周结算核对", text)
+        self.assertIn("· 更新弹窗", text)
+        self.assertNotIn("*", text)
+        self.assertNotIn("##", text)
+
+    def test_summary_caps_the_list(self):
+        body = "\n".join(f"- **第 {i} 项**：说明" for i in range(1, 9))
+        text = update_check.summarize_notes(body, limit=6)
+        self.assertIn("· 第 6 项", text)
+        self.assertNotIn("第 7 项", text)
+        self.assertIn("……等 8 项", text)
+
+    def test_summary_handles_empty_body(self):
+        for body in ("", "\r\n", None):
+            with self.subTest(body=body):
+                self.assertEqual(update_check.summarize_notes(body), "")
+
+    def test_checker_keeps_notes_from_the_api_body(self):
+        body = "- **修了什么**：说明"
+        result = CheckResult(True, "v1.9.9", "https://x", body)
+        checker = UpdateChecker(force=True)
+        with mock.patch.object(update_check, "fetch_latest", return_value=result), \
+                mock.patch.object(update_check, "_mark_checked"):
+            checker.run()
+        self.assertEqual(checker.notes, "· 修了什么")
+        # 网页通道拿不到 body，弹窗里也就不显示「更新内容」这一段
+        checker = UpdateChecker(force=True)
+        with mock.patch.object(update_check, "fetch_latest",
+                               return_value=CheckResult(True, "v1.9.9", "https://x")), \
+                mock.patch.object(update_check, "_mark_checked"):
+            checker.run()
+        self.assertEqual(checker.notes, "")
+
+    def test_update_dialog_shows_the_summary(self):
+        class _Window:
+            _is_manual_update_check = main_window.MainWindow._is_manual_update_check
+
+            def __init__(self):
+                self._about = PopupGuardTest._About()
+                self._notify = PopupGuardTest._Notify()
+                self._update_checker = types.SimpleNamespace(
+                    _force=True, notes="· 周结算核对\n· 更新弹窗")
+                self._start_update = lambda v: None
+
+            def isVisible(self):
+                return True
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "config.json"
+            with mock.patch("app.app_config._default_config_path", return_value=path), \
+                    mock.patch.object(main_window.updater, "is_frozen", return_value=False), \
+                    mock.patch.object(main_window.dialogs, "confirm",
+                                      return_value=False) as confirm:
+                main_window.MainWindow._on_update_checked(
+                    _Window(), True, "v1.3.0", "https://x")
+        message = confirm.call_args.args[2]
+        self.assertIn("更新内容：", message)
+        self.assertIn("· 周结算核对", message)
+
+
 if __name__ == "__main__":
     unittest.main()

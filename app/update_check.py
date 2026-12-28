@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import NamedTuple, Optional
 
@@ -40,6 +41,7 @@ class CheckResult(NamedTuple):
     reachable: bool
     tag: str = ""
     url: str = ""
+    notes: str = ""
 
 
 def _should_check() -> bool:
@@ -83,7 +85,8 @@ def _fetch_via_api() -> Optional[CheckResult]:
     tag = str(data.get("tag_name") or "").strip()
     if not tag:
         return None
-    return CheckResult(True, tag, str(data.get("html_url") or RELEASES_URL))
+    return CheckResult(True, tag, str(data.get("html_url") or RELEASES_URL),
+                       str(data.get("body") or ""))
 
 
 def _fetch_via_web_redirect() -> Optional[CheckResult]:
@@ -108,6 +111,45 @@ def _fetch_via_web_redirect() -> Optional[CheckResult]:
     return CheckResult(True, tag, f"{RELEASES_LIST_URL}/tag/{tag}")
 
 
+_BOLD_ITEM = re.compile(r"^\s*[-*]\s+\*\*(.+?)\*\*")
+_PLAIN_ITEM = re.compile(r"^\s*[-*]\s+(.+)")
+
+
+def _clean(text: str, width: int = 40) -> str:
+    text = text.replace("`", "").replace("**", "").strip().rstrip("：:，,。")
+    return text if len(text) <= width else text[:width - 1] + "…"
+
+
+def summarize_notes(body: str, limit: int = 6) -> str:
+    """把 release 说明压成弹窗里放得下的简述。
+
+    取第一段正文当概述，再列出各条目的加粗标题（没有加粗就取条目原文），
+    最多 ``limit`` 条。说明为空时返回空串。
+    """
+    lines = (body or "").replace("\r\n", "\n").split("\n")
+    intro = ""
+    for line in lines:
+        text = line.strip()
+        if text and not text.startswith(("#", "-", "*", ">", "|")):
+            intro = _clean(text, 80)
+            break
+    items = []
+    for pattern in (_BOLD_ITEM, _PLAIN_ITEM):
+        for line in lines:
+            match = pattern.match(line)
+            if match:
+                title = _clean(match.group(1))
+                if title and title not in items:
+                    items.append(title)
+        if items:
+            break
+    shown = ["· " + t for t in items[:limit]]
+    if len(items) > limit:
+        shown.append(f"……等 {len(items)} 项")
+    parts = [p for p in (intro, "\n".join(shown)) if p]
+    return "\n\n".join(parts)
+
+
 def fetch_latest() -> CheckResult:
     """两条通道依次尝试，全都不通返回 ``CheckResult(False)``。"""
     for name, fetch in (("api", _fetch_via_api), ("web", _fetch_via_web_redirect)):
@@ -127,6 +169,7 @@ class UpdateChecker(QThread):
     :signal checked: (是否有新版本, 远端版本号, 下载页 URL)
     :signal failed: 两个通道都没连上（手动检查时据此提示用户）
     :signal uptodate: 连上了，但已经是最新版（手动检查时据此提示用户）
+    :attr notes: 有新版本时的更新简述（只有 API 通道拿得到，网页通道为空）
     """
 
     checked = Signal(bool, str, str)
@@ -136,6 +179,7 @@ class UpdateChecker(QThread):
     def __init__(self, parent=None, force: bool = False) -> None:
         super().__init__(parent)
         self._force = force
+        self.notes = ""
 
     def run(self) -> None:
         if not self._force and not _should_check():
@@ -149,6 +193,7 @@ class UpdateChecker(QThread):
         _mark_checked()
         if is_newer(result.tag):
             logger.info("发现新版本 %s", result.tag)
+            self.notes = summarize_notes(result.notes)
             self.checked.emit(True, result.tag, result.url)
         else:
             self.uptodate.emit()

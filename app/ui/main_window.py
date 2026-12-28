@@ -681,17 +681,21 @@ class MainWindow(QMainWindow):
                     return
             except Exception:
                 pass
+        notes = str(getattr(self._update_checker, "notes", "") or "")
+        notes = f"\n更新内容：\n{notes}\n\n" if notes else ""
         if not updater.is_frozen():
             # 源码运行没有可替换的安装目录，退回打开下载页
             if dialogs.confirm(
                     self, "发现新版本",
                     f"ncmp desktop 有新版本 {version}（当前 v{__version__}）。\n"
+                    f"{notes}"
                     "当前不是打包的 exe 版本，无法自动安装，请在下载页手动更新。",
                     yes="打开下载页", no="以后再说", default_no=False):
                 open_releases_page(url)
         elif dialogs.confirm(
                 self, "发现新版本",
                 f"ncmp desktop 有新版本 {version}（当前 v{__version__}）。\n"
+                f"{notes}"
                 "点「下载并安装」会自动下载新包、替换当前版本并重启。",
                 yes="下载并安装", no="以后再说", default_no=False):
             self._start_update(version)
